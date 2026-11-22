@@ -8,12 +8,12 @@ import torch
 from omniglot_learning.common.data import Corpus, Split
 from omniglot_learning.task4.data import ClassificationDataset
 from omniglot_learning.task4.experiment import checkpoint_signature
-from omniglot_learning.task_cnn.config import AdamWConfig, load_backbone_comparison_config
-from omniglot_learning.task_cnn.training import TranslatedTrainingDataset, adamw_learning_rate
+from omniglot_learning.task_t.config import AdamWConfig, load_backbone_comparison_config
+from omniglot_learning.task_t.training import TranslatedTrainingDataset, adamw_learning_rate
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-BASE_PRESET = PROJECT_ROOT / "configs/task-cnn/transformer_conv_stem.toml"
+BASE_PRESET = PROJECT_ROOT / "configs/task-t/transformer_conv_stem.toml"
 
 
 class TranslationTests(unittest.TestCase):
@@ -81,7 +81,7 @@ class TrainingRecipeTests(unittest.TestCase):
 
     def test_recipe_changes_the_checkpoint_signature(self) -> None:
         """已有 SGD 检查点签名保持一致，增强和 AdamW 归档会记录各自设置。"""
-        from omniglot_learning.task_cnn.experiment import BackboneComparisonExperiment
+        from omniglot_learning.task_t.experiment import BackboneComparisonExperiment
 
         description = {"sha256": "same-data"}
         class_names = ("Alphabet/character01",)

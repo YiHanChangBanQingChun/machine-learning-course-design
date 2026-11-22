@@ -1,21 +1,25 @@
-# 复跑任务 4 方式 2 的优选 CNN 基线。训练参数与现有 5e-4 归档一致。
+# 任务 3 的 seed 42 对照，每轮重新随机抽取三元组。
 data_dir = "data"
-run_dir = "runs/task-cnn/cnn"
+run_dir = "runs/task3_course_seed42_epoch_random"
 seed = 42
 device = "auto"
 threads = 6
 architecture = "spatial28"
 embedding_dim = 128
-protocol = "closed-set"
+margin = 0.5
 
 [training]
+sampling = "epoch_random"
+train_triplets = 30000
+validation_triplets = 10000
+affine_copies = 0
 batch_size = 128
 max_epochs = 200
 patience = 20
-learning_rate = 0.05
+learning_rate = 0.01
 learning_rate_decay = 0.99
 initial_momentum = 0.5
 maximum_momentum = 0.9
 momentum_ramp_epochs = 20
-weight_decay = 0.0005
+weight_decay = 0.0001
 num_workers = 0

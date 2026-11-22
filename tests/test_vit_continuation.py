@@ -12,12 +12,12 @@ from unittest.mock import patch
 import torch
 
 from omniglot_learning.common.data import Corpus, Split
-from omniglot_learning.task_cnn.config import load_backbone_comparison_config
-from omniglot_learning.task_cnn.experiment import BackboneComparisonExperiment
+from omniglot_learning.task_t.config import load_backbone_comparison_config
+from omniglot_learning.task_t.experiment import BackboneComparisonExperiment
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-PRESET_PATH = PROJECT_ROOT / "configs/task-cnn/transformer_conv_mean_pool.toml"
+PRESET_PATH = PROJECT_ROOT / "configs/task-t/transformer_conv_mean_pool.toml"
 
 
 class ViTContinuationTests(unittest.TestCase):

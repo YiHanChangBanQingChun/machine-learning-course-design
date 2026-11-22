@@ -12,7 +12,7 @@ usage() {
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 project_root="$(cd "$script_dir/.." && pwd)"
-baseline_run="runs/task-cnn/transformer_conv_mean_pool-translation/closed-set_20261121-235025"
+baseline_run="runs/task-t/transformer_conv_mean_pool-translation/closed-set_20261121-235025"
 evaluate_winner=false
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -54,7 +54,7 @@ fi
 # 从当前项目加载源码，四组均使用已有的 ±1 像素训练平移方案。
 unset PYTHONHOME
 export PYTHONPATH="$project_root/src"
-config_dir="configs/task-cnn"
+config_dir="configs/task-t"
 configs=(
     "$config_dir/transformer_conv_mean_pool.toml"
     "$config_dir/transformer_conv_mean_pool_depth6.toml"
@@ -64,7 +64,7 @@ configs=(
 changes=("" architecture training_budget architecture)
 
 run_vit() {
-    "$experiment_python" -u -m omniglot_learning.task_cnn.cli "$@"
+    "$experiment_python" -u -m omniglot_learning.task_t.cli "$@"
 }
 
 # 起跑前检查已有基线、延长训练所需检查点和三份候选配置。
@@ -75,8 +75,8 @@ import sys
 
 import torch
 
-from omniglot_learning.task_cnn.comparison import compare_validation
-from omniglot_learning.task_cnn.config import load_backbone_comparison_config
+from omniglot_learning.task_t.comparison import compare_validation
+from omniglot_learning.task_t.config import load_backbone_comparison_config
 
 project_root = Path.cwd()
 baseline = Path(sys.argv[1])

@@ -1,0 +1,28 @@
+# 任务 3 的 seed 43 对照，逐轮随机抽取三元组，热身后混入半困难负例。
+data_dir = "data"
+run_dir = "runs/task3_course_seed43_semi_hard"
+seed = 43
+device = "auto"
+threads = 6
+architecture = "spatial28"
+embedding_dim = 128
+margin = 0.5
+
+[training]
+sampling = "semi_hard"
+# 前 5 轮使用逐轮随机训练，再尝试替换每轮一半的负例。
+mining_warmup_epochs = 5
+mining_fraction = 0.5
+train_triplets = 30000
+validation_triplets = 10000
+affine_copies = 0
+batch_size = 128
+max_epochs = 200
+patience = 20
+learning_rate = 0.01
+learning_rate_decay = 0.99
+initial_momentum = 0.5
+maximum_momentum = 0.9
+momentum_ramp_epochs = 20
+weight_decay = 0.0001
+num_workers = 0

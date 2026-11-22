@@ -12,7 +12,7 @@ usage() {
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 project_root="$(cd "$script_dir/.." && pwd)"
-baseline_run="runs/task-cnn/transformer_conv_stem/closed-set_20261121-212134"
+baseline_run="runs/task-t/transformer_conv_stem/closed-set_20261121-212134"
 evaluate_winner=false
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -54,13 +54,13 @@ fi
 # 直接使用指定环境的解释器，同时从当前项目的 src 加载代码。
 unset PYTHONHOME
 export PYTHONPATH="$project_root/src"
-config_dir="configs/task-cnn"
+config_dir="configs/task-t"
 cls_config="$config_dir/transformer_conv_stem.toml"
 mean_config="$config_dir/transformer_conv_mean_pool.toml"
 seq_config="$config_dir/transformer_conv_seq_pool.toml"
 
 run_vit() {
-    "$experiment_python" -u -m omniglot_learning.task_cnn.cli "$@"
+    "$experiment_python" -u -m omniglot_learning.task_t.cli "$@"
 }
 
 # 起跑前核对基线身份和验证归档，避免训练结束才发现基线协议或配置不匹配。
@@ -69,8 +69,8 @@ import json
 from pathlib import Path
 import sys
 
-from omniglot_learning.task_cnn.comparison import compare_validation
-from omniglot_learning.task_cnn.config import load_backbone_comparison_config
+from omniglot_learning.task_t.comparison import compare_validation
+from omniglot_learning.task_t.config import load_backbone_comparison_config
 
 run_dir = Path(sys.argv[1])
 config_path = Path(sys.argv[2])

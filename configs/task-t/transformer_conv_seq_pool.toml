@@ -1,10 +1,10 @@
-# 沿用卷积入口与 CLS 注意力。在读出时等权平均 49 个图像 token。
+# 卷积入口后为各图像 token 学习汇总权重，CLS 只参与编码。
 data_dir = "data"
-run_dir = "runs/task-cnn/transformer_conv_mean_pool"
+run_dir = "runs/task-t/transformer_conv_seq_pool"
 seed = 42
 device = "auto"
 threads = 6
-architecture = "vit28_conv_mean_pool"
+architecture = "vit28_conv_seq_pool"
 embedding_dim = 128
 protocol = "closed-set"
 

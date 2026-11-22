@@ -98,8 +98,8 @@ def plot_closed_set_confusions(
             draw_glyph(axis, torch.from_numpy(pixels))
             axis.set_xlabel(fill(label.replace("_", " ").replace("/", " / "), width=25), color=color, fontsize=8)
         if row == 0:
-            target_axis.set_title("Misclassified image")
-            reference_axis.set_title("Predicted class example")
+            target_axis.set_title("Misclassified\nimage")
+            reference_axis.set_title("Predicted class\nexample")
             count_axis.set_title("Errors / true-class test images", loc="left")
         count = frequencies[(target, prediction)]
         total = totals[target]

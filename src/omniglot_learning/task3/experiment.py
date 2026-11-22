@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict
 from time import perf_counter
 
 import torch
 from torch.utils.data import DataLoader
 
-from ..common.data import build_episodes, load_data
+from ..common.data import Corpus, Split, build_episodes, load_data
 from ..common.nearest_neighbor import evaluate_nearest_neighbors
 from ..common.runtime import (
     describe_data,
@@ -20,10 +19,12 @@ from ..common.runtime import (
     write_json,
 )
 from .config import TripletConfig
-from .data import TripletDataset
+from .data import TripletDataset, sample_triplets
+from .mining import mine_semi_hard_negatives
 from .model import TripletNetwork, triplet_losses, triplet_squared_distances
 
 DISTANCE_METRIC = "euclidean"
+TRAIN_PROBE_TRIPLETS = 1000
 
 
 def train_epoch(
@@ -73,28 +74,55 @@ def train_epoch(
 
 
 @torch.inference_mode()
+def encode_image_indices(
+    model: TripletNetwork, corpus: Corpus, image_indices: list[int], batch_size: int, device: torch.device,
+) -> torch.Tensor:
+    """按传入的图像索引顺序缓存嵌入，调用方先切换到评估模式。
+
+    缓存用于筛选索引和统计距离。实际训练会重新编码所选图像并反向传播。
+
+    Args:
+        model (TripletNetwork): 已处于评估模式的共享编码器。
+        corpus (Corpus): 预处理图像及其全局索引。
+        image_indices (list[int]): 要编码的非空图像索引列表。
+        batch_size (int): 每次编码的图像数上限。
+        device (torch.device): 编码器所在的设备。
+
+    Returns:
+        torch.Tensor: 按索引列表顺序排列的 FP32 图像嵌入。
+    """
+    embedding_batches = []
+    for start in range(0, len(image_indices), batch_size):
+        indices = image_indices[start:start + batch_size]
+        images = corpus.images[indices].to(device)
+        embedding_batches.append(model.encode(images))
+    embeddings = torch.cat(embedding_batches, dim=0)
+    return embeddings
+
+
+@torch.inference_mode()
 def describe_validation_triplets(
     model: TripletNetwork, triplets: TripletDataset, batch_size: int, device: torch.device, margin: float,
 ) -> dict[str, float]:
-    """计算固定验证三元组的损失、平方距离均值和间隔违反比例。
+    """计算固定验证三元组或训练探针的损失、平方距离均值和间隔违反比例。
 
     model 应处于评估模式。每张唯一的图像只编码一次，按索引取出嵌入计算距离。
 
     Args:
         model (TripletNetwork): 已切换到评估模式的共享编码器。
-        triplets (TripletDataset): 由原始预处理图像构成的固定验证三元组。
+        triplets (TripletDataset): 由原始预处理图像构成的固定三元组。
         batch_size (int): 编码唯一图像和回取三元组嵌入的批次大小。
         device (torch.device): 计算嵌入和距离的设备。
         margin (float): 用于判断正、负平方距离差的间隔。
 
     Returns:
-        dict[str, float]: 平均损失、正负平方距离均值及损失大于零的验证三元组比例。
+        dict[str, float]: 平均损失、正负平方距离均值及损失大于零的三元组比例。
 
     Raises:
-        ValueError: 验证三元组包含仿射副本。
+        ValueError: 诊断三元组包含仿射副本。
     """
     if triplets.affine_copies:
-        raise ValueError("三元组验证只使用原始预处理图像")
+        raise ValueError("三元组距离诊断只使用原始预处理图像")
     records = triplets.triplet_records
     image_indices = set()
     for record in records:
@@ -103,12 +131,7 @@ def describe_validation_triplets(
     index_to_row = {}
     for row, index in enumerate(unique_indices):
         index_to_row[index] = row
-    embedding_batches = []
-    for start in range(0, len(unique_indices), batch_size):
-        indices = unique_indices[start:start + batch_size]
-        images = triplets.corpus.images[indices].to(device)
-        embedding_batches.append(model.encode(images))
-    embeddings = torch.cat(embedding_batches, dim=0)
+    embeddings = encode_image_indices(model, triplets.corpus, unique_indices, batch_size, device)
 
     positive_batches = []
     negative_batches = []
@@ -158,7 +181,7 @@ def checkpoint_signature(config: TripletConfig, description: dict) -> dict:
         "embedding_dim": config.embedding_dim,
         "margin": config.margin,
         "amp": config.amp,
-        "training": asdict(config.training),
+        "training": config.training.checkpoint_settings(),
     }
     return signature
 
@@ -200,6 +223,11 @@ class TripletExperiment:
         result["validation_triplets"] = settings.validation_triplets
         result["affine_copies"] = settings.affine_copies
         result["effective_train_triplets"] = settings.train_triplets * (1 + settings.affine_copies)
+        if settings.sampling != "fixed_random":
+            result["sampling"] = settings.sampling
+        if settings.sampling == "semi_hard":
+            result["mining_warmup_epochs"] = settings.mining_warmup_epochs
+            result["mining_fraction"] = settings.mining_fraction
         validation_episodes = build_episodes(validation, 16, config.seed + 2)
         test_episodes = build_episodes(test, 20, config.seed)
         result["validation_trials"] = sum(len(episode.query_indices) for episode in validation_episodes)
@@ -225,6 +253,55 @@ class TripletExperiment:
         if state["signature"] != signature:
             raise ValueError("任务 3 配置或数据与检查点不一致，请核对尺寸、间隔和训练配置")
         return state
+
+    def _sample_epoch_triplets(
+        self, corpus: Corpus, train: Split, model: TripletNetwork, epoch: int,
+    ) -> tuple[TripletDataset, int, int]:
+        """为逐轮采样生成训练集，返回数据集、挖掘请求数和命中数。
+
+        随机重采样组和半困难组使用相同的基础索引。挖掘只替换负例，
+        并使用由实验种子和轮次派生的独立随机序列，以便从检查点复现。
+
+        Args:
+            corpus (Corpus): 通过图像索引读取预处理图像的数据集。
+            train (Split): 提供基础记录和挖掘候选的训练划分。
+            model (TripletNetwork): 完成本轮更新前已有的共享编码器。
+            epoch (int): 即将开始的训练轮次，从 1 开始。
+
+        Returns:
+            tuple[TripletDataset, int, int]: 本轮训练集、挖掘请求数和命中数。
+        """
+        config = self.config
+        settings = config.training
+        # 将逐轮采样的种子与固定验证、探针和加载器的种子分开。
+        sampling_seed = config.seed + 2000 * epoch
+        records = sample_triplets(train, settings.train_triplets, sampling_seed)
+        requested_count = 0
+        matched_count = 0
+        if settings.sampling == "semi_hard" and epoch > settings.mining_warmup_epochs:
+            train_image_indices = []
+            for characters in train.alphabets.values():
+                for drawings in characters.values():
+                    train_image_indices.extend(drawings.values())
+            train_image_indices.sort()
+            image_rows = {}
+            for row, image_index in enumerate(train_image_indices):
+                image_rows[image_index] = row
+
+            # 仅在训练划分中搜索。此处的嵌入来自本轮更新前的模型。
+            model.eval()
+            embeddings = encode_image_indices(model, corpus, train_image_indices, settings.batch_size, self.device)
+            # 一次传回整份缓存，避免每个候选组都等待加速设备同步。
+            embeddings = embeddings.cpu()
+            mining_seed = sampling_seed + 1
+            records, requested_count, matched_count = mine_semi_hard_negatives(
+                train, records, embeddings, image_rows, config.margin, settings.mining_fraction, mining_seed,
+            )
+
+        triplets = TripletDataset(
+            corpus, train, settings.train_triplets, sampling_seed, settings.affine_copies, triplet_records=records,
+        )
+        return triplets, requested_count, matched_count
 
     def train(self, resume: bool = False) -> None:
         """训练共享编码器，按固定验证查询的答对数选权重并逐轮保存检查点。
@@ -296,20 +373,34 @@ class TripletExperiment:
         write_json(config.run_dir / "environment.json", environment)
         write_json(config.run_dir / "split.json", description)
 
-        train_triplets = TripletDataset(corpus, train, settings.train_triplets, config.seed, settings.affine_copies)
+        fixed_triplets = None
+        if settings.sampling == "fixed_random":
+            fixed_triplets = TripletDataset(corpus, train, settings.train_triplets, config.seed, settings.affine_copies)
+        # 独立的随机探针固定到整个运行，用同一批未增强组合测量训练后的活跃程度。
+        train_probe = TripletDataset(corpus, train, TRAIN_PROBE_TRIPLETS, config.seed + 3)
         validation_triplets = TripletDataset(corpus, validation, settings.validation_triplets, config.seed + 1)
         validation_episodes = build_episodes(validation, 16, config.seed + 2)
+        effective_train_triplets = settings.train_triplets * (1 + settings.affine_copies)
         print(
-            f"device={self.device} architecture={config.architecture} train_triplets={len(train_triplets)} "
-            f"margin={config.margin} precision={training_precision}",
+            f"device={self.device} architecture={config.architecture} train_triplets={effective_train_triplets} "
+            f"margin={config.margin} precision={training_precision} sampling={settings.sampling}",
             flush=True,
         )
         start_epoch = len(state["history"]) + 1
         for epoch in range(start_epoch, settings.max_epochs + 1):
             start_time = perf_counter()
             learning_rate, momentum = set_schedule(optimizer, settings, epoch)
+            sampling_seconds = 0.0
+            requested_count = 0
+            matched_count = 0
+            train_triplets = fixed_triplets
+            if train_triplets is None:
+                sampling_start = perf_counter()
+                train_triplets, requested_count, matched_count = self._sample_epoch_triplets(corpus, train, model, epoch)
+                sampling_seconds = perf_counter() - sampling_start
+
             train_start = perf_counter()
-            # 三元组固定采样。只用随轮次变化的种子打乱访问顺序，方便复现和续训。
+            # 三种策略都用同一轮次种子打乱，固定随机组仍采用原来的组池和顺序。
             loader = make_loader(train_triplets, settings, config.seed + 1000 + epoch, shuffle=True)
             train_loss = train_epoch(model, loader, optimizer, self.device, config.margin, scaler)
             train_seconds = perf_counter() - train_start
@@ -317,6 +408,9 @@ class TripletExperiment:
             model.eval()
             diagnostic = describe_validation_triplets(
                 model, validation_triplets, settings.batch_size, self.device, config.margin,
+            )
+            probe_diagnostic = describe_validation_triplets(
+                model, train_probe, settings.batch_size, self.device, config.margin,
             )
             results, _ = evaluate_nearest_neighbors(
                 model.encode, corpus, validation_episodes, self.device, (DISTANCE_METRIC,),
@@ -337,6 +431,8 @@ class TripletExperiment:
             best = state["best_validation"]
 
             epoch_seconds = perf_counter() - start_time
+            fallback_count = requested_count - matched_count
+            cumulative_train_batches = epoch * len(loader)
             history_row = {
                 "epoch": epoch,
                 "train_loss": train_loss,
@@ -349,6 +445,12 @@ class TripletExperiment:
                 "momentum": momentum,
                 "seconds": epoch_seconds,
                 "train_seconds": train_seconds,
+                "sampling_seconds": sampling_seconds,
+                "train_probe_active_triplet_fraction": probe_diagnostic["active_triplet_fraction"],
+                "mining_requested": requested_count,
+                "mining_matched": matched_count,
+                "mining_fallback": fallback_count,
+                "cumulative_train_batches": cumulative_train_batches,
             }
             state["history"].append(history_row)
             if epoch - best["best_epoch"] >= settings.patience:
@@ -361,7 +463,9 @@ class TripletExperiment:
             print(
                 f"epoch={epoch:03d} loss={train_loss:.4f} val_loss={diagnostic['triplet_loss']:.4f} "
                 f"val_1shot={current['one_shot_accuracy']:.2%} best={best['one_shot_accuracy']:.2%} "
-                f"active={diagnostic['active_triplet_fraction']:.2%} seconds={epoch_seconds:.1f}",
+                f"active={diagnostic['active_triplet_fraction']:.2%} "
+                f"train_probe_active={probe_diagnostic['active_triplet_fraction']:.2%} "
+                f"mined={matched_count}/{requested_count} seconds={epoch_seconds:.1f}",
                 flush=True,
             )
             if state["stop_reason"]:
@@ -425,6 +529,8 @@ class TripletExperiment:
         metrics["training_seconds"] = sum(row["seconds"] for row in state["history"])
         metrics["decision_seconds"] = decision_seconds
         metrics["evaluation_device"] = str(self.device)
+        if config.training.sampling != "fixed_random":
+            metrics["sampling"] = config.training.sampling
         predictions = {"distance_metric": DISTANCE_METRIC, "trials": trials[DISTANCE_METRIC]}
         write_json(config.run_dir / "predictions.json", predictions)
         write_json(config.run_dir / "metrics.json", metrics)

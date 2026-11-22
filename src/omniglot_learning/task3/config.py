@@ -26,7 +26,7 @@ def validate_margin(margin: float) -> None:
 
 @dataclass(frozen=True)
 class TripletTrainingConfig:
-    """保存每轮基础三元组数量、早停预算及 SGD 优化设置。
+    """保存每轮三元组采样策略、早停预算及 SGD 优化设置。
 
     Attributes:
         train_triplets (int): 每轮的基础训练三元组数。
@@ -42,6 +42,9 @@ class TripletTrainingConfig:
         momentum_ramp_epochs (int): 动量从起始值升至上限所用的轮数。
         weight_decay (float): SGD 的权重衰减系数。
         num_workers (int): DataLoader 工作进程数。0 表示在主进程读取样本。
+        sampling (str): 固定随机、逐轮随机或逐轮混入半困难负例。
+        mining_warmup_epochs (int): 半困难组开始挖掘前的随机训练轮数。
+        mining_fraction (float): 热身后每轮尝试更换负例的基础三元组比例。
     """
 
     train_triplets: int = 30000
@@ -57,12 +60,15 @@ class TripletTrainingConfig:
     momentum_ramp_epochs: int = 20
     weight_decay: float = 0.0001
     num_workers: int = 0
+    sampling: str = "fixed_random"
+    mining_warmup_epochs: int = 5
+    mining_fraction: float = 0.5
 
     def validate(self) -> None:
-        """启动前检查三元组预算、整型设置及浮点优化参数。
+        """启动前检查三元组采样策略、训练预算和优化参数。
 
         Raises:
-            ValueError: 三元组数、批大小、早停预算或优化参数超出有效范围。
+            ValueError: 采样策略、训练预算或优化参数超出有效范围。
         """
         positive_integers = (
             self.train_triplets, self.validation_triplets, self.batch_size,
@@ -82,6 +88,35 @@ class TripletTrainingConfig:
             raise ValueError("动量需要从 [0, 1) 内的初始值递增到上限")
         if not isfinite(self.weight_decay) or self.weight_decay < 0:
             raise ValueError("weight_decay 需要是有限的非负数")
+        if self.sampling not in ("fixed_random", "epoch_random", "semi_hard"):
+            raise ValueError("sampling 需要是 fixed_random、epoch_random 或 semi_hard")
+        if type(self.mining_warmup_epochs) is not int or self.mining_warmup_epochs < 0:
+            raise ValueError("mining_warmup_epochs 需要是非负整数")
+        fraction = self.mining_fraction
+        if isinstance(fraction, bool) or not isinstance(fraction, (int, float)):
+            raise ValueError("mining_fraction 需要是 (0, 1] 内的有限数值")
+        if not 0 < fraction <= 1:
+            raise ValueError("mining_fraction 需要是 (0, 1] 内的有限数值")
+        if self.sampling == "semi_hard" and self.affine_copies > 0:
+            # 挖掘按原始训练图的嵌入选负例，仿射会改变用于筛选的距离。
+            raise ValueError("semi_hard 采样需要设置 affine_copies = 0")
+
+    def checkpoint_settings(self) -> dict:
+        """返回影响训练的参数，供配置归档和检查点签名使用。
+
+        固定随机沿用原检查点的字段，逐轮随机记录采样策略。
+        挖掘设置仅在半困难组中参与签名。
+
+        Returns:
+            dict: 当前采样和训练设置，可直接写入实验归档。
+        """
+        values = asdict(self)
+        if self.sampling != "semi_hard":
+            del values["mining_warmup_epochs"]
+            del values["mining_fraction"]
+        if self.sampling == "fixed_random":
+            del values["sampling"]
+        return values
 
 
 @dataclass(frozen=True)
@@ -131,6 +166,7 @@ class TripletConfig:
         values = asdict(self)
         values["data_dir"] = str(self.data_dir)
         values["run_dir"] = str(self.run_dir)
+        values["training"] = self.training.checkpoint_settings()
         return values
 
 

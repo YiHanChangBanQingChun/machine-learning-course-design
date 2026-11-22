@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from omniglot_learning.task_cnn.comparison import compare_validation
+from omniglot_learning.task_t.comparison import compare_validation
 
 
 class ViTComparisonTests(unittest.TestCase):

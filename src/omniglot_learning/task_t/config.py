@@ -131,7 +131,7 @@ def load_backbone_comparison_config(
         # 命名方案始终叠加到干净基线，并用独立的输出目录前缀。
         if "augmentation" in values or "optimizer" in values:
             raise ValueError("--recipe 需要搭配未定义额外训练方案的基础配置")
-        recipe_path = project_root / "configs" / "task-cnn" / "recipes" / f"{recipe}.toml"
+        recipe_path = project_root / "configs" / "task-t" / "recipes" / f"{recipe}.toml"
         with recipe_path.open("rb") as stream:
             recipe_values = tomllib.load(stream)
         if recipe_values.keys() != {RECIPES[recipe]}:

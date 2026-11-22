@@ -13,9 +13,9 @@ from .experiment import BackboneComparisonExperiment
 from .model import VIT_ARCHITECTURES
 
 
-DEFAULT_CONFIG = Path("configs/task-cnn/transformer.toml")
+DEFAULT_CONFIG = Path("configs/task-t/transformer.toml")
 DEFAULT_CNN_RUN = Path("runs/task4/course-wd-5e-4/closed-set_20261121-133337")
-DEFAULT_VIT_RUN = Path("runs/task-cnn/transformer/closed-set_20261121-172323")
+DEFAULT_VIT_RUN = Path("runs/task-t/transformer/closed-set_20261121-172323")
 
 
 def build_parser() -> argparse.ArgumentParser:

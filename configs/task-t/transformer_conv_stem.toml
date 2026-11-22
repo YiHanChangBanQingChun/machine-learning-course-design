@@ -1,13 +1,14 @@
-# 卷积入口后为各图像 token 学习汇总权重，CLS 只参与编码。
+# 相对原始 vit28 只改一处结构。两层 3×3、步长 2 卷积产生 7×7 个 token，继续读取 CLS。
 data_dir = "data"
-run_dir = "runs/task-cnn/transformer_conv_seq_pool"
+run_dir = "runs/task-t/transformer_conv_stem"
 seed = 42
 device = "auto"
 threads = 6
-architecture = "vit28_conv_seq_pool"
+architecture = "vit28_conv_stem"
 embedding_dim = 128
 protocol = "closed-set"
 
+# 与原始 ViT、任务 4 方式 2 的优选 CNN 共用训练设置。
 [training]
 batch_size = 128
 max_epochs = 200

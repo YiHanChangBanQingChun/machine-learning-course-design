@@ -1,15 +1,13 @@
-# 28×28 灰度图使用 4×4 patch，49 个图像 token 加一个 CLS token。
-# vit28 使用 4 层 encoder、4 个注意力头、128 维特征和 512 维前馈层。
+# 沿用卷积入口与 CLS 注意力。在读出时等权平均 49 个图像 token。
 data_dir = "data"
-run_dir = "runs/task-cnn/transformer"
+run_dir = "runs/task-t/transformer_conv_mean_pool"
 seed = 42
 device = "auto"
 threads = 6
-architecture = "vit28"
+architecture = "vit28_conv_mean_pool"
 embedding_dim = 128
 protocol = "closed-set"
 
-# 保持 CNN 优选基线的 SGD 配置，比较替换骨干后的表现。
 [training]
 batch_size = 128
 max_epochs = 200

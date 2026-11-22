@@ -12,7 +12,7 @@
 | 任务 2 · 对比损失 | `omniglot-contrastive` | [task2/](src/omniglot_learning/task2/) · [预设](configs/task2/) |
 | 任务 3 · 三元组损失 | `omniglot-triplet` | [task3/](src/omniglot_learning/task3/) · [预设](configs/task3/) |
 | 任务 4 · 常规分类 | `omniglot-classifier` | [task4/](src/omniglot_learning/task4/) · [预设](configs/task4/) |
-| 任务 4 扩展 · ViT | `python -m omniglot_learning.task_cnn.cli` | [task_cnn/](src/omniglot_learning/task_cnn/) · [实验配置](configs/task-cnn/) |
+| 任务 4 扩展 · ViT | `python -m omniglot_learning.task_t.cli` | [task_t/](src/omniglot_learning/task_t/) · [实验配置](configs/task-t/) |
 
 每项任务从 `cli.py` 进入。`config.py` 读取配置，`model.py` 定义网络，`experiment.py` 组织训练和评估。数据划分、采样、CNN 编码器和评估工具由 [common/](src/omniglot_learning/common/) 共享。任务 2–4 与 ViT 补充实验的批量脚本位于 [script/](script/)，任务 2–4 的专项 TOML 位于 [script/script-cfg/](script/script-cfg/)。
 
@@ -298,7 +298,7 @@ omniglot-contrastive --profile paper figures --architecture-only figures/task2/p
 
 ### 三个分支与三元组损失
 
-每个三元组由锚点 $x_a$、同类正样本 $x_p$ 和异类负样本 $x_n$ 组成。锚点与正样本是同一字符的两张不同图像。负样本取自同一字母表的另一个字符，并与正样本使用相同的书写编号，对应评测时在同一书写编号的候选图中作比较。采样限定在当前划分，按字母表均衡分配，允许重复抽中同一个三元组。训练集与验证集分别固定采样，训练每轮重新打乱访问顺序。配置 `affine_copies` 可为训练三元组增加可复现的仿射副本。
+每个三元组由锚点 $x_a$、同类正样本 $x_p$ 和异类负样本 $x_n$ 组成。锚点与正样本是同一字符的两张不同图像。负样本取自同一字母表的另一个字符，并与正样本使用相同的书写编号，对应评测时在同一书写编号的候选图中作比较。采样限定在当前划分，按字母表均衡分配，允许重复抽中同一个三元组。默认在训练开始之前分别固定采样训练与验证三元组，每轮打乱训练访问顺序。训练配置还支持逐轮采样和半困难负例。配置 `affine_copies` 可为训练三元组增加可复现的仿射副本。
 
 锚点、正样本和负样本经过同一个 CNN。图像依次通过四层卷积和 ReLU，前三层后做最大池化，末层展平，经线性层得到默认 128 维特征再做 L2 归一化。记三张图的归一化嵌入为 $h_a,h_p,h_n$。训练最小化批次平均三元组损失。
 
@@ -347,6 +347,44 @@ omniglot-triplet --config script/script-cfg/task3_course_seed43.toml --margin 0.
 
 第二条命令可单独复跑 seed 43 与间隔 0.75。两种子的验证优胜间隔分别为 0.5 与 0.75，相应测试为 78.75% 和 79.25%。[间隔与种子结果](AGENTS.md#任务-3--间隔与种子补充对照)
 
+### 课程版困难样本挖掘
+
+任务 3 的固定训练三元组损失可降至接近零，但每次正式查询要同时面对 19 个异类，最接近查询图的异类仍可能排在正确候选前面。扩展通过 `[training]` 的 `sampling` 选择训练采样方式，三组都使用 `omniglot-triplet` 和相同的三元组损失。已有 course、paper 预设默认使用 `fixed_random`。[既有实验](AGENTS.md#任务-3--课程版间隔对照) · [研究依据](reference.md#任务-3-扩展--困难样本挖掘)
+
+| 组别 | `sampling` | 每轮训练三元组 |
+| --- | --- | --- |
+| A | `fixed_random` | 一次随机生成固定训练池，每轮重排。 |
+| B | `epoch_random` | 每轮重新随机生成，种子可复现。 |
+| C | `semi_hard` | 前 5 轮沿用 B。之后对其中一半三元组尝试更换负样本，锚点与正例仍用 B 当轮的配对。 |
+
+C 组从第 6 轮起用当前网络批量编码训练图。对要尝试替换的三元组，在同字母表、异类且与正例同书写编号的训练图中，找满足 $d_{ap} < d_{an} < d_{ap}+m$ 的负例。这里的 $d_{ap}$ 和 $d_{an}$ 已是平方欧氏距离。合格负例中随机抽一个，候选为空时沿用原随机负例。嵌入缓存用于选图，选中的三张图仍通过训练前向与反向传播。示例配置用 `mining_warmup_epochs=5` 和 `mining_fraction=0.5`。每轮尝试挖掘的数量等于基础三元组数乘以该比例后向下取整。使用 `semi_hard` 时，`affine_copies` 须为 0，使筛选距离对应训练使用的原图。
+
+对照共用 `spatial28`、128 维嵌入、每轮 30k 三元组、batch 128、间隔 0.5、无仿射、200 轮上限和早停耐心 20 轮。每个种子各自共用 320 次固定验证查询，全部组共用 400 次正式测试。先看 B 对 A 的变化，再看 C 对 B 的变化。按最佳验证正确数比较，另记达到同一验证分数的训练步数、实际耗时以及挖掘诊断。
+
+可用已有 A 组归档进行验证准确率比较。seed 42 位于 `runs/task3_course-margin-0.5_20261120-191406`，seed 43 位于 `runs/task3_course_seed43-margin-0.5_20261121-112718`。要对比活跃比例和耗时，请用下列命令补齐 A 组的新日志，并让三组在相同设备和精度下运行。
+
+```text
+omniglot-triplet --config script/script-cfg/task3_course_seed42.toml --margin 0.5 train
+omniglot-triplet --config script/script-cfg/task3_course_seed43.toml --margin 0.5 train
+```
+
+从项目根目录运行 B、C 两组，两种子各一份配置。
+
+```text
+omniglot-triplet --config script/script-cfg/task3_course_seed42_epoch_random.toml --margin 0.5 train
+omniglot-triplet --config script/script-cfg/task3_course_seed42_semi_hard.toml --margin 0.5 train
+omniglot-triplet --config script/script-cfg/task3_course_seed43_epoch_random.toml --margin 0.5 train
+omniglot-triplet --config script/script-cfg/task3_course_seed43_semi_hard.toml --margin 0.5 train
+```
+
+用各次运行的 `validation.json` 比较验证结果。正式测试、出图与续训沿用训练时的配置和间隔，如下以 seed 42 的 C 组为例。一个配置跑过多次时，可在子命令前加 `--run-dir`，值取训练开始时打印的运行目录。
+
+```text
+omniglot-triplet --config script/script-cfg/task3_course_seed42_semi_hard.toml --margin 0.5 evaluate
+omniglot-triplet --config script/script-cfg/task3_course_seed42_semi_hard.toml --margin 0.5 figures
+omniglot-triplet --config script/script-cfg/task3_course_seed42_semi_hard.toml --margin 0.5 train --resume
+```
+
 ### 输出文件
 
 | 文件 | 内容 |
@@ -355,6 +393,15 @@ omniglot-triplet --config script/script-cfg/task3_course_seed43.toml --margin 0.
 | `checkpoint.pt`、`history.csv` | 最近轮与验证最优权重、逐轮损失、验证准确率、距离统计和耗时 |
 | `validation.json` | 最佳轮次的验证准确率、间隔和三元组诊断 |
 | `metrics.json`、`predictions.json` | 400 次测试的总体与分字母表准确率、每次查询的候选距离和预测位置 |
+
+新训练的 `history.csv` 另含下列采样诊断。
+
+| 字段 | 怎么解读 |
+| --- | --- |
+| `train_probe_active_triplet_fraction` | 每轮更新后，在固定的 1,000 个无增强随机训练三元组上测量损失大于零的比例。用同一种子比较各组对随机训练组合的拟合程度。 |
+| `mining_requested`、`mining_matched`、`mining_fallback` | 尝试挖掘、找到合格负例、回退到随机负例的数量。命中包含原负例符合条件且再次被抽中的情况。以尝试数为分母可计算命中率和回退率。A、B 组及 C 组热身轮次的尝试数量为 0。 |
+| `sampling_seconds`、`seconds` | 当轮采样开销和总耗时。总耗时也包含训练、探针与验证。 |
+| `cumulative_train_batches` | 到该轮为止处理过的训练批次数。全精度训练中等于优化器步数，AMP 遇到溢出时可能跳过更新。 |
 
 ### 制图
 
@@ -448,12 +495,12 @@ omniglot-classifier --profile course figures --architecture-only figures/task4/c
 
 | 配置 | 图像 token 入口 | 分类特征读出 | 最佳验证／正式测试 |
 | --- | --- | --- | --- |
-| [CNN 基线](configs/task-cnn/cnn.toml) | 四层卷积 | 128 维特征 | 71.95%／71.03% |
-| [原始 ViT（默认）](configs/task-cnn/transformer.toml) | 不重叠的 4×4 图块线性投影 | CLS | 65.62%／64.19% |
-| [卷积入口 ViT](configs/task-cnn/transformer_conv_stem.toml) | 两层 3×3、步长 2 的卷积，中间用 GELU | CLS | 74.20%／73.07% |
-| [平均读出 ViT](configs/task-cnn/transformer_mean_pool.toml) | 4×4 图块线性投影 | 图块等权平均 | 71.09%／71.27% |
-| [卷积入口＋平均读出](configs/task-cnn/transformer_conv_mean_pool.toml) | 两层 3×3、步长 2 的卷积 | 图块等权平均 | 75.08%／73.64% |
-| [卷积入口＋SeqPool](configs/task-cnn/transformer_conv_seq_pool.toml) | 两层 3×3、步长 2 的卷积 | 图块可学习加权平均 | 73.07%／72.46% |
+| [CNN 基线](configs/task-t/cnn.toml) | 四层卷积 | 128 维特征 | 71.95%／71.03% |
+| [原始 ViT（默认）](configs/task-t/transformer.toml) | 不重叠的 4×4 图块线性投影 | CLS | 65.62%／64.19% |
+| [卷积入口 ViT](configs/task-t/transformer_conv_stem.toml) | 两层 3×3、步长 2 的卷积，中间用 GELU | CLS | 74.20%／73.07% |
+| [平均读出 ViT](configs/task-t/transformer_mean_pool.toml) | 4×4 图块线性投影 | 图块等权平均 | 71.09%／71.27% |
+| [卷积入口＋平均读出](configs/task-t/transformer_conv_mean_pool.toml) | 两层 3×3、步长 2 的卷积 | 图块等权平均 | 75.08%／73.64% |
+| [卷积入口＋SeqPool](configs/task-t/transformer_conv_seq_pool.toml) | 两层 3×3、步长 2 的卷积 | 图块可学习加权平均 | 73.07%／72.46% |
 
 ViT 各组都让 49 个图像 token 与一个 CLS token 通过四层自注意力编码器。两种图块汇总都只读取图像 token。SeqPool 用一个无偏置的共享线性层为每个 token 计算分数，在 49 个位置上做 softmax，最后加权求和。分数层从零初始化，初始权重与等权平均一致。卷积入口的等权平均组有 1,027,959 个参数，加权组只多 128 个打分参数。两组在编码时使用同一套 CLS 与图块序列，以比较分类前汇总方式的影响。各组读出 128 维后做 LayerNorm、ReLU，再送入相同规格的线性分类头。[CCT 原论文 §3.3](https://arxiv.org/pdf/2104.05704#page=5)
 
@@ -476,9 +523,9 @@ bash script/run_vit_followups.sh
 在项目根目录激活 Omniglot 环境后运行。省略 `--config` 时使用原始 ViT。下面以卷积入口为例，平均读出使用对应 TOML。
 
 ```zsh
-PYTHONPATH=src python -m omniglot_learning.task_cnn.cli --config configs/task-cnn/transformer_conv_stem.toml inspect
-PYTHONPATH=src python -m omniglot_learning.task_cnn.cli --config configs/task-cnn/transformer_conv_stem.toml train
-PYTHONPATH=src python -m omniglot_learning.task_cnn.cli --config configs/task-cnn/transformer_conv_stem.toml compare-validation
+PYTHONPATH=src python -m omniglot_learning.task_t.cli --config configs/task-t/transformer_conv_stem.toml inspect
+PYTHONPATH=src python -m omniglot_learning.task_t.cli --config configs/task-t/transformer_conv_stem.toml train
+PYTHONPATH=src python -m omniglot_learning.task_t.cli --config configs/task-t/transformer_conv_stem.toml compare-validation
 ```
 
 `compare-validation` 核对划分指纹、种子、训练设置和精度，从归档比对最佳验证准确率、同轮交叉熵和耗时。默认对照原始 ViT 的 `closed-set_20261121-172323`。若换种子复验，在子命令后用 `--baseline-run` 指定相同种子的基线。也可查看 `history.csv` 第 20、40 轮的验证准确率，判断改动是否影响收敛速度。
@@ -488,10 +535,10 @@ PYTHONPATH=src python -m omniglot_learning.task_cnn.cli --config configs/task-cn
 先将「卷积入口＋平均读出」与「卷积入口＋CLS」比较，再将「卷积入口＋SeqPool」与同入口的等权平均比较。三组使用相同数据、精度及 SGD 设置。下面的首组对照用已归档的卷积入口 CLS 运行作基线。
 
 ```zsh
-vit_module=omniglot_learning.task_cnn.cli
-cls_run=runs/task-cnn/transformer_conv_stem/closed-set_20261121-212134
-mean_config=configs/task-cnn/transformer_conv_mean_pool.toml
-seq_config=configs/task-cnn/transformer_conv_seq_pool.toml
+vit_module=omniglot_learning.task_t.cli
+cls_run=runs/task-t/transformer_conv_stem/closed-set_20261121-212134
+mean_config=configs/task-t/transformer_conv_mean_pool.toml
+seq_config=configs/task-t/transformer_conv_seq_pool.toml
 
 PYTHONPATH=src python -m "$vit_module" --config "$mean_config" train
 PYTHONPATH=src python -m "$vit_module" --config "$mean_config" compare-validation --baseline-run "$cls_run"
@@ -501,13 +548,13 @@ PYTHONPATH=src python -m "$vit_module" --config "$seq_config" train
 把 `mean_run` 改成平均读出组训练时打印的 `run_dir`，再运行 SeqPool 的验证对照。需要锁定比较组时，在子命令前加 `--run-dir`。
 
 ```zsh
-mean_run=runs/task-cnn/transformer_conv_mean_pool/closed-set_实际时间戳
+mean_run=runs/task-t/transformer_conv_mean_pool/closed-set_实际时间戳
 PYTHONPATH=src python -m "$vit_module" --config "$seq_config" compare-validation --baseline-run "$mean_run"
 ```
 
 #### 在同一结构上对照平移和 AdamW
 
-按验证准确率选定一个 ViT 结构，保留该结构的无增强 SGD 归档作为共同基线。两个方案分别启动，使用同一个结构 TOML。方案配置位于 [recipes/](configs/task-cnn/recipes/)。
+按验证准确率选定一个 ViT 结构，保留该结构的无增强 SGD 归档作为共同基线。两个方案分别启动，使用同一个结构 TOML。方案配置位于 [recipes/](configs/task-t/recipes/)。
 
 | 方案 | 改动 |
 | --- | --- |
@@ -517,9 +564,9 @@ PYTHONPATH=src python -m "$vit_module" --config "$seq_config" compare-validation
 以下以已归档的「卷积入口＋CLS」为例。若验证选中其它结构，将 `winner_config` 和 `clean_run` 一起换成该结构的 TOML 和原始 SGD 运行目录。
 
 ```zsh
-vit_module=omniglot_learning.task_cnn.cli
-winner_config=configs/task-cnn/transformer_conv_stem.toml
-clean_run=runs/task-cnn/transformer_conv_stem/closed-set_20261121-212134
+vit_module=omniglot_learning.task_t.cli
+winner_config=configs/task-t/transformer_conv_stem.toml
+clean_run=runs/task-t/transformer_conv_stem/closed-set_20261121-212134
 
 PYTHONPATH=src python -m "$vit_module" --config "$winner_config" --recipe translation train
 PYTHONPATH=src python -m "$vit_module" --config "$winner_config" --recipe translation \
@@ -538,9 +585,9 @@ PYTHONPATH=src python -m "$vit_module" --config "$winner_config" --recipe adamw 
 
 | 对照 | 配置 | 层数 | 图像 token 网格 | 轮次上限 | 参数量 |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 增加编码器深度 | [depth6](configs/task-cnn/transformer_conv_mean_pool_depth6.toml) | 6 | 7×7 | 200 | 1,424,503 |
-| 延长训练 | [300epochs](configs/task-cnn/transformer_conv_mean_pool_300epochs.toml) | 4 | 7×7 | 300 | 1,027,959 |
-| 加密图像 token | [grid14](configs/task-cnn/transformer_conv_mean_pool_grid14.toml) | 4 | 14×14 | 200 | 1,046,775 |
+| 增加编码器深度 | [depth6](configs/task-t/transformer_conv_mean_pool_depth6.toml) | 6 | 7×7 | 200 | 1,424,503 |
+| 延长训练 | [300epochs](configs/task-t/transformer_conv_mean_pool_300epochs.toml) | 4 | 7×7 | 300 | 1,027,959 |
+| 加密图像 token | [grid14](configs/task-t/transformer_conv_mean_pool_grid14.toml) | 4 | 14×14 | 200 | 1,046,775 |
 
 密网格组仅将第二层 3×3 卷积的步长从 2 改为 1。所有组保留 128 维特征、4 个注意力头和等权平均读出。可用 `inspect` 查看编码器层数和 token 网格。密网格的注意力遍历位置更多，实际单轮耗时与内存按运行记录比较。
 
@@ -555,13 +602,13 @@ bash script/run_vit_scaling.sh
 也可单独运行任一配置。下面的三条命令复用相同的平移方案。
 
 ```zsh
-vit_module=omniglot_learning.task_cnn.cli
-baseline=runs/task-cnn/transformer_conv_mean_pool-translation/closed-set_20261121-235025
-long_config=configs/task-cnn/transformer_conv_mean_pool_300epochs.toml
+vit_module=omniglot_learning.task_t.cli
+baseline=runs/task-t/transformer_conv_mean_pool-translation/closed-set_20261121-235025
+long_config=configs/task-t/transformer_conv_mean_pool_300epochs.toml
 
-PYTHONPATH=src python -m "$vit_module" --config configs/task-cnn/transformer_conv_mean_pool_depth6.toml --recipe translation train
+PYTHONPATH=src python -m "$vit_module" --config configs/task-t/transformer_conv_mean_pool_depth6.toml --recipe translation train
 PYTHONPATH=src python -m "$vit_module" --config "$long_config" --recipe translation train --extend-from "$baseline"
-PYTHONPATH=src python -m "$vit_module" --config configs/task-cnn/transformer_conv_mean_pool_grid14.toml --recipe translation train
+PYTHONPATH=src python -m "$vit_module" --config configs/task-t/transformer_conv_mean_pool_grid14.toml --recipe translation train
 ```
 
 延长组用下列命令同时比较最终验证结果和共同已完成轮次内的最佳成绩。结构候选使用各自的配置和 `--change architecture`。需要锁定某次候选运行时，在子命令前加 `--run-dir`。
@@ -575,15 +622,17 @@ PYTHONPATH=src python -m "$vit_module" --config "$long_config" --recipe translat
 
 #### 正式测试与出图
 
-按验证结果选定配置后运行以下命令。例子使用卷积入口 SGD 组，若选中平移或 AdamW 组，同时加上该组的 `--recipe`。
+ViT 的配置位于 `configs/task-t/`，运行归档位于 `runs/task-t/`。复制已有归档时保留其预设目录和时间戳子目录。
+
+按验证结果选定配置后运行以下命令。例子使用卷积入口 SGD 组，若选中平移或 AdamW 组，同时加上该组的 `--recipe`。已有 `history.csv`、`metrics.json` 和 `predictions.json` 的归档可直接运行 `figures`，生成结构图、训练曲线和闭集混淆图的 SVG 与 PNG。用 `--run-dir` 可指定同一预设下的某次运行。
 
 ```zsh
-PYTHONPATH=src python -m omniglot_learning.task_cnn.cli --config configs/task-cnn/transformer_conv_stem.toml evaluate
-PYTHONPATH=src python -m omniglot_learning.task_cnn.cli --config configs/task-cnn/transformer_conv_stem.toml figures
+PYTHONPATH=src python -m omniglot_learning.task_t.cli --config configs/task-t/transformer_conv_stem.toml evaluate
+PYTHONPATH=src python -m omniglot_learning.task_t.cli --config configs/task-t/transformer_conv_stem.toml figures
 ```
 
 `compare` 逐图比较已测试的 CNN 与 ViT，要求训练设置一致。用默认的 `5e-4` CNN 与上例的卷积入口 SGD 组比较，可运行下列命令。也可用 `--cnn-run` 和 `--transformer-run` 选定两个归档。
 
 ```zsh
-PYTHONPATH=src python -m omniglot_learning.task_cnn.cli --config configs/task-cnn/transformer_conv_stem.toml compare
+PYTHONPATH=src python -m omniglot_learning.task_t.cli --config configs/task-t/transformer_conv_stem.toml compare
 ```

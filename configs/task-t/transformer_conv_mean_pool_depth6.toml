@@ -1,14 +1,14 @@
-# 相对原始 vit28 只改一处结构。两层 3×3、步长 2 卷积产生 7×7 个 token，继续读取 CLS。
+# 容量对照。卷积入口、7×7 网格和等权平均沿用优选组，编码器增至 6 层。
+# 用 --recipe translation 启用与基线一致的每轴 ±1 像素训练平移。
 data_dir = "data"
-run_dir = "runs/task-cnn/transformer_conv_stem"
+run_dir = "runs/task-t/transformer_conv_mean_pool_depth6"
 seed = 42
 device = "auto"
 threads = 6
-architecture = "vit28_conv_stem"
+architecture = "vit28_conv_mean_pool_depth6"
 embedding_dim = 128
 protocol = "closed-set"
 
-# 与原始 ViT、任务 4 方式 2 的优选 CNN 共用训练设置。
 [training]
 batch_size = 128
 max_epochs = 200

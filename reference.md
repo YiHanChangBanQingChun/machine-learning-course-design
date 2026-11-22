@@ -7,6 +7,7 @@
 | 数据集与评测协议 | [Lake 数据集与评测清单](#数据集与评测协议) |
 | 任务 1 · 共享 CNN、加权绝对差与仿射增强 | [Koch 原文图 4、§3–4 与表 1–2](#任务-1--孪生网络复现) |
 | 任务 2、3 · 间隔、距离与样本构造 | [DrLIM、FaceNet 与 Omniglot 相关实验](#任务-2-与任务-3--对比损失与三元组损失) |
+| 任务 3 扩展 · 困难样本挖掘 | [半困难负例、易混类别与难度分布](#任务-3-扩展--困难样本挖掘) |
 | 任务 4 · 特征最近邻、闭集直接分类 | [Matching Networks 的分类基线与 Boutin 补充材料](#任务-4--两种常规分类基线) |
 | Transformer 扩展 · 结构设计与训练比较 | [ViT、卷积入口、平均读出、SeqPool 与架构备选](#transformer-骨干与训练) |
 | 任务 5 · 结果比较、训练诊断 | [各类结果的引用口径](#讨论与引用口径) |
@@ -35,6 +36,14 @@
 - **Schroff、Kalenichenko 和 Philbin（2015）。** *FaceNet: A Unified Embedding for Face Recognition and Clustering*. **CVPR**。§3.1–3.2 说明单位嵌入上的平方欧氏三元组损失和在线三元组挖掘。用于引用锚点、同类正样本、异类负样本及间隔公式。FaceNet 实验是人脸识别，本项目按课程规则生成 Omniglot 三元组并验证间隔设置。[FaceNet 原文 §3](https://arxiv.org/pdf/1503.03832#page=3)
 - **爱丁堡大学 MLP 课程 G81（2018）。** *MLP Coursework 4: One-shot learning with Omniglot*. 公开课程报告，在 Omniglot 同字母表 20-way 1-shot 任务对比孪生与三元组 CNN。其采样及训练设置见方法章节。文中 **89.25%** 对应使用 *global loss* 的最终模型，标准三元组损失的结果可查 §4.4 表 1。引用时标明课程报告与具体损失变体。[课程报告 §4.4](https://www.inf.ed.ac.uk/teaching/courses/mlp/IBMPrize2018/G081.pdf#page=7)
 - **Liu 等（2025）。** *Towards few-shot learning with triplet metric learning and Kullback–Leibler optimization*. **Complex & Intelligent Systems**, 11, 313。把三元组度量与 KL 优化结合，用 episodic 实验评估 Omniglot 等数据集。适合说明三元组度量研究的后续方向。文中表 3 的半监督设定与本项目课程训练口径有差异。[期刊论文 DOI 10.1007/s40747-025-01935-4](https://link.springer.com/article/10.1007/s40747-025-01935-4)
+
+### 任务 3 扩展 · 困难样本挖掘
+
+- **Schroff、Kalenichenko 和 Philbin（2015），FaceNet §3.2。** 半困难负例的平方距离大于锚点到正例的平方距离，且仍处在三元组间隔内。作者在人脸识别中观察到，训练早期总选最难的负例可能导致嵌入退化。项目借用半困难区间，在每轮编码得到的训练嵌入中筛选候选。随机热身、混采比例和同字母表同编号约束是本项目的实验设置。[FaceNet §3.2](https://arxiv.org/pdf/1503.03832#page=4)
+- **Triantafillou 等（ICLR 2020）。** *Meta-Dataset: A Dataset of Datasets for Learning to Learn from Few Examples*。Omniglot 的每轮候选字符取自同一个字母表，使识别发生在表内。项目沿用同字母表约束，并按课程评测中的查询与候选书写编号组织三元组。[Meta-Dataset §3.2](https://arxiv.org/html/1903.03096v4#S3.SS2)
+- **Li、Han、Wang、Jiang 和 Long（ECML PKDD 2020）。** *Confusable Learning for Large-class Few-Shot Classification*。作者以动态混淆矩阵提高易混候选类别进入训练任务的概率。在 Omniglot 2,636-way 5-shot 试验中，表 2 的 ProtoNet 测试准确率从 69.90% 升至 73.21%。这里引用的是根据模型当前混淆程度选择候选的研究思路，项目用自身的 20-way 1-shot 对照估计收益。[方法与表 2](https://ecmlpkdd-storage.s3.eu-central-1.amazonaws.com/preprints/2020/lncs12458/lncs12458697.pdf)
+- **Arnold、Dhillon、Ravichandran 和 Soatto（NeurIPS 2021）。** *Uniform Sampling over Episode Difficulty*。在 Mini-ImageNet 和 Tiered-ImageNet 上比较整组任务的难度采样，难度均匀采样在多数比较中表现居前。这支持保留难度多样性的实验设计。项目比较的是单个三元组的采样策略，实际收益用训练预算相同的逐轮随机组来衡量。[原论文 §5.3](https://proceedings.neurips.cc/paper_files/paper/2021/file/0b3f44d9054402de39441e165a4bdfe0-Paper.pdf)
+- **爱丁堡大学 MLP 课程 G81（2018），§4.3。** 这份公开课程报告中的 Omniglot 20-way 1-shot 验证准确率，随机采样为 74.38%，困难正样本为 77.18%，报告所用的困难负样本策略为 73.75%。其负例策略先随机选一个异类，再在该类中取最近的图像，属于另一种候选选择规则。报告可作为困难正例后续对照的参考。[采样对照](https://www.inf.ed.ac.uk/teaching/courses/mlp/IBMPrize2018/G081.pdf#page=6)
 
 ## 任务 4 · 两种常规分类基线
 
@@ -69,4 +78,4 @@
 | **ViT 前期 Top-1 低，随后抬升** | 用同一运行的损失和准确率解释。交叉熵随真实类别概率变化，Top-1 随第一名变化；加引用时可用框架的定义。轮次、动量和学习率以本项目日志及调度代码为准。论文关于 ViT 优化敏感性的结果可放在相关工作，具体拐点原因需要受控实验确认。 |
 | **结构、增强、优化器与耗时** | 引用 ViT、CCT 等资料交代设计动机。卷积入口、等权平均、SeqPool、±1 像素平移与 AdamW 的实际收益用本地同口径对照。区分最佳验证与独立测试，并记录种子、输入、设备、精度、轮次与选模规则。源码支持的位置敏感性诊断注明使用哪份数据。 |
 
-实现定义与代码核对入口。[PyTorch 交叉熵](https://docs.pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html) · [SGD](https://docs.pytorch.org/docs/stable/generated/torch.optim.SGD.html) · [AdamW](https://docs.pytorch.org/docs/stable/generated/torch.optim.AdamW.html) · [本地 SGD 调度](src/omniglot_learning/common/runtime.py) · [本地 ViT 结构](src/omniglot_learning/task_cnn/model.py) · [训练与实验记录](AGENTS.md)
+实现定义与代码核对入口。[PyTorch 交叉熵](https://docs.pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html) · [SGD](https://docs.pytorch.org/docs/stable/generated/torch.optim.SGD.html) · [AdamW](https://docs.pytorch.org/docs/stable/generated/torch.optim.AdamW.html) · [本地 SGD 调度](src/omniglot_learning/common/runtime.py) · [本地 ViT 结构](src/omniglot_learning/task_t/model.py) · [训练与实验记录](AGENTS.md)

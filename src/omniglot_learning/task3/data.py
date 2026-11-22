@@ -61,10 +61,19 @@ def sample_triplets(split: Split, count: int, seed: int) -> list[TripletRecord]:
 
 
 class TripletDataset(Dataset):
-    """提供固定索引的三元组和可选的训练集仿射副本。"""
+    """按索引提供一组三元组和可选的训练集仿射副本。"""
 
-    def __init__(self, corpus: Corpus, split: Split, count: int, seed: int, affine_copies: int = 0) -> None:
-        """生成基础三元组，仿射副本在取样时按索引复现。
+    def __init__(
+        self,
+        corpus: Corpus,
+        split: Split,
+        count: int,
+        seed: int,
+        affine_copies: int = 0,
+        *,
+        triplet_records: list[TripletRecord] | None = None,
+    ) -> None:
+        """接收本轮已选好的三元组，或按原有方式随机生成。仿射副本按索引复现。
 
         Args:
             corpus (Corpus): 按实验分辨率预处理的图像库。
@@ -72,14 +81,19 @@ class TripletDataset(Dataset):
             count (int): 基础三元组数量。
             seed (int): 索引采样和仿射变换的随机种子。
             affine_copies (int): 每个基础三元组附加的增强副本数。
+            triplet_records (list[TripletRecord] | None): 在当前划分内预先选好的基础三元组。
 
         Raises:
-            ValueError: 增强数量为负数或对训练集以外的数据启用增强。
+            ValueError: 基础记录数无效，或对当前划分指定了无效的仿射副本数。
         """
         if affine_copies < 0 or (affine_copies and split.name != "train"):
             raise ValueError("仿射副本数量不能为负，且只能增强训练三元组")
+        if triplet_records is None:
+            triplet_records = sample_triplets(split, count, seed)
+        elif count < 1 or len(triplet_records) != count:
+            raise ValueError("提供的记录数必须与非零的基础三元组数量一致")
         self.corpus = corpus
-        self.triplet_records = sample_triplets(split, count, seed)
+        self.triplet_records = triplet_records
         self.seed = seed
         self.affine_copies = affine_copies
 

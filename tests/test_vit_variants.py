@@ -6,8 +6,8 @@ import unittest
 import torch
 from torch import nn
 
-from omniglot_learning.task_cnn.config import load_backbone_comparison_config
-from omniglot_learning.task_cnn.model import (
+from omniglot_learning.task_t.config import load_backbone_comparison_config
+from omniglot_learning.task_t.model import (
     CONV_MEAN_POOL_ARCHITECTURE,
     CONV_MEAN_POOL_DEPTH6_ARCHITECTURE,
     CONV_MEAN_POOL_GRID14_ARCHITECTURE,
@@ -109,7 +109,7 @@ class VisionTransformerVariantTests(unittest.TestCase):
 
     def test_presets_only_change_architecture_and_output_root(self) -> None:
         """核对两个 TOML 均沿用相同训练条件，并按各自的架构名分别归档。"""
-        directory = PROJECT_ROOT / "configs/task-cnn"
+        directory = PROJECT_ROOT / "configs/task-t"
         original = load_backbone_comparison_config(directory / "transformer.toml", PROJECT_ROOT)
         for variant in ("conv_stem", "mean_pool"):
             with self.subTest(variant=variant):
