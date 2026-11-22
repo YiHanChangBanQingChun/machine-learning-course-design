@@ -1,0 +1,433 @@
+"""组织任务 2 的图像对训练、验证集选模和最近邻测试。"""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+from time import perf_counter
+
+import torch
+from torch.utils.data import DataLoader
+
+from ..common.config import TrainingConfig
+from ..common.data import build_episodes, load_data
+from ..common.nearest_neighbor import DISTANCE_METRICS, evaluate_nearest_neighbors
+from ..common.pairs import PairDataset
+from ..common.runtime import (
+    describe_data,
+    make_cuda_grad_scaler,
+    make_loader,
+    select_device,
+    set_schedule,
+    write_history,
+    write_json,
+)
+from .config import ContrastiveConfig
+from .model import ContrastiveSiamese, contrastive_loss
+
+
+def train_epoch(
+    model: ContrastiveSiamese,
+    loader: DataLoader,
+    optimizer: torch.optim.SGD,
+    device: torch.device,
+    margin: float,
+    scaler: torch.amp.GradScaler | None,
+) -> float:
+    """完成一轮配对训练，两条分支的梯度共同更新共享编码器。
+
+    Args:
+        model (ContrastiveSiamese): 根据图像对返回欧氏距离的网络。
+        loader (DataLoader): 当前轮次的图像对与同类标签。
+        optimizer (torch.optim.SGD): 已绑定编码器参数的 SGD 优化器。
+        device (torch.device): 网络和训练批次使用的设备。
+        margin (float): 异类对的欧氏距离间隔。
+        scaler (GradScaler | None): CUDA 混合精度的梯度缩放器，FP32 训练时为 None。
+
+    Returns:
+        float: 按图像对数量加权的平均对比损失。
+    """
+    model.train()
+    loss_sum = torch.zeros((), device=device)
+    pair_count = 0
+    for x_1, x_2, y in loader:
+        x_1 = x_1.to(device)
+        x_2 = x_2.to(device)
+        y = y.to(device)
+        optimizer.zero_grad(set_to_none=True)
+        with torch.autocast(device_type="cuda", dtype=torch.float16, enabled=scaler is not None):
+            # 编码器可以用 FP16，模型内部会将嵌入转回 FP32 后再算距离。
+            distances = model(x_1, x_2)
+        loss = contrastive_loss(distances, y, margin)
+        if scaler is None:
+            loss.backward()
+            optimizer.step()
+        else:
+            scaler.scale(loss).backward()
+            scaler.step(optimizer)
+            scaler.update()
+        batch_pairs = y.numel()
+        loss_sum += loss.detach() * batch_pairs
+        pair_count += batch_pairs
+    mean_loss = loss_sum.item() / pair_count
+    return mean_loss
+
+
+@torch.inference_mode()
+def evaluate_pair_loss(
+    model: ContrastiveSiamese,
+    pairs: PairDataset,
+    settings: TrainingConfig,
+    device: torch.device,
+    margin: float,
+) -> float:
+    """每张图编码一次，计算固定验证或测试图像对的平均对比损失。
+
+    成对损失用于监测同类与异类对的拟合情况。单样本识别按查询与候选之间的
+    最近邻判定，选模依据是固定验证查询的识别准确率。
+
+    Args:
+        model (ContrastiveSiamese): 处于评估模式的共享编码器。
+        pairs (PairDataset): 固定的原始评估图像对。
+        settings (TrainingConfig): 提供图像编码和距离计算的批大小。
+        device (torch.device): 网络所在的设备。
+        margin (float): 训练使用的异类距离间隔。
+
+    Returns:
+        float: 固定图像对上的平均对比损失。
+    """
+    if pairs.affine_copies:
+        raise ValueError("成对评估只使用原始预处理图像")
+    image_indices = set()
+    for pair in pairs.pair_records:
+        image_indices.add(pair.image_index_1)
+        image_indices.add(pair.image_index_2)
+    unique_indices = sorted(image_indices)
+    index_to_row = {}
+    for row, image_index in enumerate(unique_indices):
+        index_to_row[image_index] = row
+
+    batch_size = settings.batch_size
+    embedding_batches = []
+    for start in range(0, len(unique_indices), batch_size):
+        indices = unique_indices[start:start + batch_size]
+        images = pairs.corpus.images[indices].to(device)
+        embedding_batches.append(model.encode(images))
+    embeddings = torch.cat(embedding_batches, dim=0)
+    distance_batches = []
+    for start in range(0, len(pairs), batch_size):
+        first_rows = []
+        second_rows = []
+        for pair in pairs.pair_records[start:start + batch_size]:
+            first_rows.append(index_to_row[pair.image_index_1])
+            second_rows.append(index_to_row[pair.image_index_2])
+        difference = embeddings[first_rows] - embeddings[second_rows]
+        distances = torch.linalg.vector_norm(difference, ord=2, dim=-1)
+        distance_batches.append(distances.cpu())
+    all_distances = torch.cat(distance_batches, dim=0)
+    mean_loss = contrastive_loss(all_distances, pairs.labels, margin).item()
+    return mean_loss
+
+
+def checkpoint_signature(config: ContrastiveConfig, description: dict) -> dict:
+    """记录会影响权重或选模的设置，供续训、评估和跨设备核验。
+
+    Args:
+        config (ContrastiveConfig): 包含间隔、精度和训练预算的任务 2 配置。
+        description (dict): 包含预处理后数据指纹的划分摘要。
+
+    Returns:
+        dict: 用于核对训练、续训和测试是否使用同一实验设置的签名。
+    """
+    signature = {
+        "task": "contrastive",
+        "protocol_version": 1,
+        "data_sha256": description["sha256"],
+        "seed": config.seed,
+        "architecture": config.architecture,
+        "embedding_dim": config.embedding_dim,
+        "margin": config.margin,
+        "amp": config.amp,
+        "training": asdict(config.training),
+    }
+    if config.training.affine_copies:
+        signature["affine_geometry"] = "native_105_translation"
+    return signature
+
+
+def select_validation_result(results: dict[str, dict], epoch: int, margin: float, pair_loss: float) -> dict:
+    """在本轮验证查询上选准确率最高的距离，同分时选欧氏距离。
+
+    Args:
+        results (dict[str, dict]): 在同一组验证查询上按距离名称索引的评测结果。
+        epoch (int): 从 1 开始计数的当前轮次。
+        margin (float): 本次训练的欧氏距离间隔。
+        pair_loss (float): 固定验证图像对的平均对比损失。
+
+    Returns:
+        dict: 所选距离、验证正确数、当前轮次及两种距离的完整验证指标。
+    """
+    selected_metric = DISTANCE_METRICS[0]
+    for metric in DISTANCE_METRICS[1:]:
+        if results[metric]["correct"] > results[selected_metric]["correct"]:
+            selected_metric = metric
+    selected = results[selected_metric]
+    summary = {
+        "margin": margin,
+        "best_epoch": epoch,
+        "distance_metric": selected_metric,
+        "one_shot_accuracy": selected["one_shot_accuracy"],
+        "correct": selected["correct"],
+        "trial_count": selected["trial_count"],
+        "pair_contrastive_loss": pair_loss,
+        "metrics_by_distance": results,
+    }
+    return summary
+
+
+class ContrastiveExperiment:
+    """运行一组间隔和输入尺寸固定的任务 2 实验。"""
+
+    def __init__(self, config: ContrastiveConfig) -> None:
+        """绑定实验配置及设备，并使用独立运行目录保存检查点。
+
+        Args:
+            config (ContrastiveConfig): 指定数据、设备和运行目录的任务 2 配置。
+
+        Raises:
+            RuntimeError: 明确配置的加速设备不可用。
+        """
+        self.config = config
+        torch.set_num_threads(config.threads)
+        self.device = select_device(config.device)
+        self.checkpoint_path = config.run_dir / "checkpoint.pt"
+
+    def inspect(self) -> dict:
+        """检查图像划分、配对预算、嵌入和固定查询数。
+
+        Returns:
+            dict: 图像尺寸、划分统计、基础与有效配对数和固定验证／测试查询数。
+        """
+        config = self.config
+        corpus, train, validation, test = load_data(config.data_dir, config.image_size)
+        result = describe_data(corpus, (train, validation, test))
+        result["architecture"] = config.architecture
+        result["embedding_dim"] = config.embedding_dim
+        result["margin"] = config.margin
+        result["validation_distance_metrics"] = DISTANCE_METRICS
+        result["amp"] = config.amp
+        result["run_dir"] = str(config.run_dir)
+        result["train_pairs"] = config.training.train_pairs
+        result["affine_copies"] = config.training.affine_copies
+        result["effective_train_pairs"] = config.training.train_pairs * (1 + config.training.affine_copies)
+        validation_episodes = build_episodes(validation, 16, config.seed + 2)
+        test_episodes = build_episodes(test, 20, config.seed)
+        result["validation_trials"] = sum(len(episode.query_indices) for episode in validation_episodes)
+        result["test_trials"] = sum(len(episode.query_indices) for episode in test_episodes)
+        return result
+
+    def _read_checkpoint(self, signature: dict) -> dict:
+        """读取最近轮次和验证最优权重，核对任务、配置及数据指纹。
+
+        Args:
+            signature (dict): 从当前配置和数据重新生成的预期签名。
+
+        Returns:
+            dict: 含最近轮次、优化器状态和验证最优权重的检查点。
+
+        Raises:
+            FileNotFoundError: 运行目录缺少检查点。
+            ValueError: 已保存的签名与当前实验不一致。
+        """
+        if not self.checkpoint_path.is_file():
+            raise FileNotFoundError(f"找不到任务 2 检查点，请先训练：{self.checkpoint_path}")
+        state = torch.load(self.checkpoint_path, map_location="cpu", weights_only=True)
+        if state["signature"] != signature:
+            raise ValueError("任务 2 配置或数据与检查点不一致，请核对尺寸、间隔和训练配置")
+        return state
+
+    def train(self, resume: bool = False) -> None:
+        """使用训练图像对拟合嵌入，按验证查询选择轮次和最近邻距离。
+
+        同一轮两种距离并列时选欧氏距离，跨轮并列时保留较早的轮次。
+        每轮保存最近进度和历史，以便从中断处恢复。
+
+        Args:
+            resume (bool): 为 True 时从签名匹配的最近轮次继续。
+
+        Raises:
+            RuntimeError: 启用了 CUDA 混合精度，当前设备却无法执行 CUDA 训练。
+            FileExistsError: 新训练的运行目录已有检查点。
+        """
+        config = self.config
+        settings = config.training
+        scaler = None
+        training_precision = "fp32"
+        if config.amp:
+            if self.device.type != "cuda":
+                raise RuntimeError("AMP 训练需要可用的 CUDA 设备")
+            scaler = make_cuda_grad_scaler()
+            training_precision = "cuda_amp_fp16"
+        if self.checkpoint_path.exists() and not resume:
+            raise FileExistsError(f"检查点已存在，请用 --resume 续训：{self.checkpoint_path}")
+
+        corpus, train, validation, test = load_data(config.data_dir, config.image_size)
+        description = describe_data(corpus, (train, validation, test))
+        signature = checkpoint_signature(config, description)
+        torch.manual_seed(config.seed)
+        model = ContrastiveSiamese(config.embedding_dim, architecture=config.architecture).to(self.device)
+        optimizer = torch.optim.SGD(
+            model.parameters(), lr=settings.learning_rate, momentum=settings.initial_momentum,
+            weight_decay=settings.weight_decay,
+        )
+        if resume:
+            state = self._read_checkpoint(signature)
+            model.load_state_dict(state["model"])
+            optimizer.load_state_dict(state["optimizer"])
+            if scaler is not None:
+                scaler.load_state_dict(state["grad_scaler"])
+        else:
+            state = {
+                "signature": signature,
+                "history": [],
+                "best_model": {},
+                "best_validation": None,
+                "stop_reason": None,
+            }
+
+        config.run_dir.mkdir(parents=True, exist_ok=True)
+        history_path = config.run_dir / "history.csv"
+        validation_path = config.run_dir / "validation.json"
+        environment = {
+            "device": str(self.device),
+            "torch_version": str(torch.__version__),
+            "training_precision": training_precision,
+            "parameter_count": sum(parameter.numel() for parameter in model.parameters()),
+        }
+        write_json(config.run_dir / "config.json", config.snapshot())
+        write_json(config.run_dir / "environment.json", environment)
+        write_json(config.run_dir / "split.json", description)
+        if state["history"]:
+            write_history(history_path, state["history"])
+            write_json(validation_path, state["best_validation"])
+        if state["stop_reason"]:
+            best_epoch = state["best_validation"]["best_epoch"]
+            print(f"训练已结束，最佳轮次 {best_epoch}。", flush=True)
+            return
+
+        # 配对记录和验证轮次在各轮固定，训练加载器按轮次重新打乱访问顺序。
+        train_pairs = PairDataset(corpus, train, settings.train_pairs, config.seed, settings.affine_copies)
+        validation_pairs = PairDataset(corpus, validation, settings.validation_pairs, config.seed + 1)
+        validation_episodes = build_episodes(validation, 16, config.seed + 2)
+        print(
+            f"device={self.device} architecture={config.architecture} train_pairs={len(train_pairs)} "
+            f"margin={config.margin} precision={training_precision}",
+            flush=True,
+        )
+        start_epoch = len(state["history"]) + 1
+        for epoch in range(start_epoch, settings.max_epochs + 1):
+            start_time = perf_counter()
+            learning_rate, momentum = set_schedule(optimizer, settings, epoch)
+            train_start = perf_counter()
+            train_loader = make_loader(train_pairs, settings, config.seed + 1000 + epoch, shuffle=True)
+            train_loss = train_epoch(model, train_loader, optimizer, self.device, config.margin, scaler)
+            train_seconds = perf_counter() - train_start
+            model.eval()
+            validation_loss = evaluate_pair_loss(model, validation_pairs, settings, self.device, config.margin)
+            results, _ = evaluate_nearest_neighbors(model.encode, corpus, validation_episodes, self.device)
+            current = select_validation_result(results, epoch, config.margin, validation_loss)
+            previous = state["best_validation"]
+            # 按 one-shot 验证正确数选模。并列保留较早轮次，成对损失只用于诊断。
+            if previous is None or current["correct"] > previous["correct"]:
+                state["best_validation"] = current
+                best_model = {}
+                for name, tensor in model.state_dict().items():
+                    best_model[name] = tensor.detach().cpu().clone()
+                state["best_model"] = best_model
+            best = state["best_validation"]
+            epoch_seconds = perf_counter() - start_time
+            history_row = {
+                "epoch": epoch,
+                "train_loss": train_loss,
+                "validation_loss": validation_loss,
+                "validation_euclidean_accuracy": results["euclidean"]["one_shot_accuracy"],
+                "validation_manhattan_accuracy": results["manhattan"]["one_shot_accuracy"],
+                "learning_rate": learning_rate,
+                "momentum": momentum,
+                "seconds": epoch_seconds,
+                "train_seconds": train_seconds,
+            }
+            state["history"].append(history_row)
+            if epoch - best["best_epoch"] >= settings.patience:
+                state["stop_reason"] = "validation_patience"
+            elif epoch == settings.max_epochs:
+                state["stop_reason"] = "max_epochs"
+            state["model"] = model.state_dict()
+            state["optimizer"] = optimizer.state_dict()
+            if scaler is not None:
+                state["grad_scaler"] = scaler.state_dict()
+            temporary_path = self.checkpoint_path.with_suffix(".pt.tmp")
+            # 先写完整的检查点，再发布可由检查点重建的学习曲线与验证摘要。
+            torch.save(state, temporary_path)
+            temporary_path.replace(self.checkpoint_path)
+            write_history(history_path, state["history"])
+            write_json(validation_path, best)
+            print(
+                f"epoch={epoch:03d} loss={train_loss:.4f} val_loss={validation_loss:.4f} "
+                f"val_L2={history_row['validation_euclidean_accuracy']:.2%} "
+                f"val_L1={history_row['validation_manhattan_accuracy']:.2%} "
+                f"best={best['one_shot_accuracy']:.2%} seconds={epoch_seconds:.1f}",
+                flush=True,
+            )
+            if state["stop_reason"]:
+                break
+
+    def evaluate(self) -> dict:
+        """以验证最优权重和距离执行独立测试，保存指标与逐查询距离。
+
+        Returns:
+            dict: 含 400 次 20-way 判定、成对损失及训练记录的测试摘要。
+
+        Raises:
+            RuntimeError: 训练尚未达到停止条件。
+        """
+        config = self.config
+        settings = config.training
+        corpus, train, validation, test = load_data(config.data_dir, config.image_size)
+        description = describe_data(corpus, (train, validation, test))
+        signature = checkpoint_signature(config, description)
+        state = self._read_checkpoint(signature)
+        if not state["stop_reason"]:
+            raise RuntimeError("训练尚未结束，请先完成训练再测试")
+        model = ContrastiveSiamese(config.embedding_dim, architecture=config.architecture).to(self.device)
+        model.load_state_dict(state["best_model"])
+        model.eval()
+        best = state["best_validation"]
+        distance_metric = best["distance_metric"]
+
+        test_episodes = build_episodes(test, 20, config.seed)
+        start_time = perf_counter()
+        results, trials = evaluate_nearest_neighbors(
+            model.encode, corpus, test_episodes, self.device, (distance_metric,), keep_trials=True,
+        )
+        decision_seconds = perf_counter() - start_time
+        test_pairs = PairDataset(corpus, test, settings.test_pairs, config.seed + 3)
+        pair_loss = evaluate_pair_loss(model, test_pairs, settings, self.device, config.margin)
+
+        metrics = results[distance_metric]
+        metrics["architecture"] = config.architecture
+        metrics["embedding_dim"] = config.embedding_dim
+        metrics["margin"] = config.margin
+        metrics["distance_metric"] = distance_metric
+        metrics["decision_seconds"] = decision_seconds
+        metrics["test_pair_contrastive_loss"] = pair_loss
+        metrics["test_pairs"] = len(test_pairs)
+        metrics["best_epoch"] = best["best_epoch"]
+        metrics["validation_one_shot_accuracy"] = best["one_shot_accuracy"]
+        metrics["completed_epochs"] = len(state["history"])
+        metrics["stop_reason"] = state["stop_reason"]
+        metrics["training_seconds"] = sum(row["seconds"] for row in state["history"])
+        metrics["evaluation_device"] = str(self.device)
+        predictions = {"distance_metric": distance_metric, "trials": trials[distance_metric]}
+        write_json(config.run_dir / "predictions.json", predictions)
+        write_json(config.run_dir / "metrics.json", metrics)
+        return metrics

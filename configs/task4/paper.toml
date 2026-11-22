@@ -1,0 +1,22 @@
+# 任务 4 对照版处理原始图像，卷积布局沿用 Koch 图 4。
+data_dir = "data"
+run_dir = "runs/task4/paper"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "paper105"
+embedding_dim = 128
+protocol = "one-shot"
+
+[training]
+# 原尺寸图像使用较小批次，控制训练所需内存。
+batch_size = 64
+max_epochs = 200
+patience = 20
+learning_rate = 0.05
+learning_rate_decay = 0.99
+initial_momentum = 0.5
+maximum_momentum = 0.9
+momentum_ramp_epochs = 20
+weight_decay = 0.0001
+num_workers = 0

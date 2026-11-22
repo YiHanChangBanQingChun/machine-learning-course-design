@@ -1,0 +1,7 @@
+# 采用默认 betas=(0.9, 0.999)。峰值学习率在第 5 轮达到。
+[optimizer]
+name = "adamw"
+learning_rate = 0.0003
+weight_decay = 0.01
+warmup_epochs = 5
+min_learning_rate = 0.000003

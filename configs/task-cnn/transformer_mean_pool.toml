@@ -1,0 +1,22 @@
+# 相对原始 vit28 只改一处结构。保留原线性图块投影和 CLS 输入，分类前取 49 个图块编码的均值。
+data_dir = "data"
+run_dir = "runs/task-cnn/transformer_mean_pool"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "vit28_mean_pool"
+embedding_dim = 128
+protocol = "closed-set"
+
+# 与原始 ViT、任务 4 方式 2 的优选 CNN 共用训练设置。
+[training]
+batch_size = 128
+max_epochs = 200
+patience = 20
+learning_rate = 0.05
+learning_rate_decay = 0.99
+initial_momentum = 0.5
+maximum_momentum = 0.9
+momentum_ramp_epochs = 20
+weight_decay = 0.0005
+num_workers = 0

@@ -1,0 +1,26 @@
+# Omniglot inputs and local experiment outputs
+/data/*
+!/data/omniglot-py/
+/data/omniglot-py/*
+!/data/omniglot-py/README.md
+/runs/
+/figures/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.zip
+
+# Python environments, caches and build outputs
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+/build/
+/dist/
+
+# Local settings
+.DS_Store
+.env

@@ -1,0 +1,22 @@
+# 任务 4 课程版正则化对照。脚本用 --protocol 指定两种划分。
+data_dir = "data"
+run_dir = "runs/task4/course-wd-5e-4"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "spatial28"
+embedding_dim = 128
+protocol = "one-shot"
+
+[training]
+batch_size = 128
+max_epochs = 200
+patience = 20
+learning_rate = 0.05
+learning_rate_decay = 0.99
+initial_momentum = 0.5
+maximum_momentum = 0.9
+momentum_ramp_epochs = 20
+# 相比 configs/task4/course.toml，仅改变训练中的权重衰减系数。
+weight_decay = 0.0005
+num_workers = 0

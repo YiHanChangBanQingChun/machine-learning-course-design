@@ -1,0 +1,11 @@
+# 验证集空间布局对照，沿用基线的训练对、优化参数和随机种子。
+data_dir = "data"
+run_dir = "runs/task1_spatial"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "spatial28"
+
+[training]
+max_epochs = 30
+patience = 20

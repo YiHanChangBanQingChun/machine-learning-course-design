@@ -1,0 +1,10 @@
+# 本机首轮实验沿用主配置的 30,000 训练对，限制训练时间。
+data_dir = "data"
+run_dir = "runs/task1_reference"
+seed = 42
+device = "auto"
+threads = 6
+
+[training]
+max_epochs = 20
+patience = 8

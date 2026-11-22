@@ -1,0 +1,166 @@
+"""验证孪生网络、优化器、实验组合及成对分类阈值。"""
+
+from pathlib import Path
+import unittest
+
+import torch
+
+from omniglot_learning.common.config import TrainingConfig
+from omniglot_learning.common.runtime import set_schedule
+from omniglot_learning.task1.config import Config, LayerConfig, load_config, select_paper_variant
+from omniglot_learning.task1.evaluation import select_threshold, verification_accuracy
+from omniglot_learning.task1.experiment import build_optimizer
+from omniglot_learning.task1.model import KochSiamese
+
+
+class KochSiameseTests(unittest.TestCase):
+    """验证课程版与论文版的网络行为、训练参数和评分结果。"""
+
+    def test_symmetric_logits_and_probability(self) -> None:
+        """检查原始评分等于无偏置的加权绝对差，且交换两张图时评分相同。"""
+        torch.manual_seed(42)
+        model = KochSiamese().eval()
+        x_1 = torch.rand(2, 1, 28, 28)
+        x_2 = torch.rand(2, 1, 28, 28)
+        with torch.inference_mode():
+            h_1 = model.backbone(x_1)
+            h_2 = model.backbone(x_2)
+            logits = model(x_1, x_2)
+            swapped_logits = model(x_2, x_1)
+            alpha = model.similarity_layer.weight.squeeze(0)
+            expected_logits = ((h_1 - h_2).abs() * alpha).sum(dim=-1)
+            probabilities = torch.sigmoid(logits)
+        self.assertEqual(h_1.shape, (2, 4096))
+        self.assertEqual(logits.shape, (2,))
+        self.assertIsNone(model.similarity_layer.bias)
+        torch.testing.assert_close(logits, swapped_logits)
+        torch.testing.assert_close(logits, expected_logits, atol=1e-5, rtol=1e-4)
+        self.assertTrue(torch.all((probabilities > 0) & (probabilities < 1)).item())
+
+    def test_spatial28_retains_spatial_features(self) -> None:
+        """检查课程版全连接层接收 3×3 特征图，并对相同输入给出零 logit。"""
+        model = KochSiamese("spatial28").eval()
+        images = torch.rand(2, 1, 28, 28)
+        with torch.inference_mode():
+            features = model.backbone(images)
+            logits = model(images, images)
+        self.assertEqual(model.backbone.feature_layer.in_features, 256 * 3 * 3)
+        self.assertEqual(features.shape, (2, 4096))
+        self.assertEqual(logits.shape, (2,))
+        self.assertTrue(torch.equal(logits, torch.zeros_like(logits)))
+
+    def test_paper105_matches_figure_four_geometry(self) -> None:
+        """逐层核对原生 105×105 模型的卷积和池化尺寸。"""
+        model = KochSiamese("paper105").eval()
+        backbone = model.backbone
+        convolution_layers = (backbone.conv1, backbone.conv2, backbone.conv3, backbone.conv4)
+        images = torch.zeros(1, 1, 105, 105)
+        features = images
+        observed = []
+        with torch.inference_mode():
+            for index, layer in enumerate(convolution_layers):
+                features = backbone.relu(layer(features))
+                observed.append(tuple(features.shape[-2:]))
+                if index < 3:
+                    features = backbone.pool(features)
+                    observed.append(tuple(features.shape[-2:]))
+            embeddings = backbone(images)
+        self.assertEqual(observed, [(96, 96), (48, 48), (42, 42), (21, 21), (18, 18), (9, 9), (6, 6)])
+        self.assertEqual(backbone.feature_layer.in_features, 256 * 6 * 6)
+        self.assertEqual(embeddings.shape, (1, 4096))
+
+    def test_variants_preserve_input_sizes_and_have_independent_paths(self) -> None:
+        """核对六种组合的配对预算、输入边长和运行目录。"""
+        project_root = Path(__file__).resolve().parents[1]
+        course = load_config(project_root / "configs/task1/course.toml", project_root)
+        paper = load_config(project_root / "configs/task1/paper.toml", project_root)
+        self.assertEqual(course.image_size, 28)
+        self.assertEqual(paper.image_size, 105)
+        variants = {
+            "30k": (30000, 0), "30k-affine": (30000, 8),
+            "90k": (90000, 0), "90k-affine": (90000, 8),
+            "150k": (150000, 0), "150k-affine": (150000, 8),
+        }
+        for name, (pair_count, affine_copies) in variants.items():
+            with self.subTest(name=name):
+                paper_config = select_paper_variant(paper, name)
+                course_config = select_paper_variant(course, name)
+                course_run_name = "task1_course"
+                if name != "30k":
+                    course_run_name = f"task1_course_{name}"
+                self.assertEqual(paper_config.run_dir, project_root / "runs" / "task1_paper" / name)
+                self.assertEqual(course_config.run_dir, project_root / "runs" / course_run_name)
+                self.assertEqual(paper_config.image_size, 105)
+                self.assertEqual(course_config.image_size, 28)
+                self.assertEqual(course_config.architecture, "spatial28")
+                for config in (paper_config, course_config):
+                    self.assertEqual(config.training.train_pairs, pair_count)
+                    self.assertEqual(config.training.affine_copies, affine_copies)
+                    self.assertEqual(config.training.batch_size, 128)
+                if name == "30k":
+                    self.assertEqual(course_config, course)
+                    self.assertEqual(paper_config, paper)
+
+    def test_layerwise_learning_rate_momentum_and_l2(self) -> None:
+        """核对逐层学习率、动量和 L2 系数对优化器的影响。"""
+        model = KochSiamese()
+        layers = {
+            "similarity_layer": LayerConfig(learning_rate=0.003, maximum_momentum=0.7, l2_penalty=0.001),
+        }
+        settings = TrainingConfig()
+        config = Config(Path("."), Path("."), 42, "cpu", 2, settings, layers=layers)
+        optimizer = build_optimizer(model, config)
+        set_schedule(optimizer, settings, 21)
+        for group in optimizer.param_groups:
+            parameter = group["params"][0]
+            if parameter is model.similarity_layer.weight:
+                self.assertAlmostEqual(group["lr"], 0.003 * 0.99 ** 20)
+                self.assertAlmostEqual(group["momentum"], 0.7)
+                self.assertAlmostEqual(group["weight_decay"], 0.002)
+            elif parameter is model.backbone.conv1.bias:
+                self.assertEqual(group["weight_decay"], 0.0)
+
+    def test_paper_momentum_carries_previous_update_after_decay(self) -> None:
+        """核对跨轮衰减时的论文动量公式、断点恢复和旧优化器行为。"""
+        settings = TrainingConfig(
+            learning_rate=0.1, learning_rate_decay=0.5, initial_momentum=0.5,
+            maximum_momentum=0.5, weight_decay=0.0,
+        )
+        for paper_velocity in (True, False):
+            with self.subTest(paper_velocity=paper_velocity):
+                parameter = torch.nn.Parameter(torch.tensor(1.0, dtype=torch.float64))
+                optimizer = torch.optim.SGD([parameter], lr=0.1, momentum=0.5)
+                if paper_velocity:
+                    optimizer.param_groups[0]["paper_velocity"] = True
+                set_schedule(optimizer, settings, epoch=1)
+                parameter.grad = torch.full_like(parameter, 0.4)
+                optimizer.step()
+                self.assertAlmostEqual(parameter.item(), 0.96)
+
+                resumed_parameter = torch.nn.Parameter(parameter.detach().clone())
+                resumed = torch.optim.SGD([resumed_parameter], lr=0.1, momentum=0.5)
+                resumed.param_groups[0]["paper_velocity"] = True
+                resumed.load_state_dict(optimizer.state_dict())
+                set_schedule(resumed, settings, epoch=2)
+                resumed_parameter.grad = torch.full_like(resumed_parameter, 0.2)
+                resumed.step()
+                expected = 0.93 if paper_velocity else 0.94
+                self.assertAlmostEqual(resumed_parameter.item(), expected)
+
+    def test_threshold_respects_ties_and_endpoints(self) -> None:
+        """验证阈值的并列选择规则及全部预测为异类时的边界情况。"""
+        probabilities = torch.tensor([0.1, 0.3, 0.3, 0.7, 1.0])
+        labels = torch.tensor([0, 0, 1, 1, 1])
+        threshold = select_threshold(probabilities, labels)
+        accuracy = verification_accuracy(probabilities, labels, threshold)
+        self.assertEqual(threshold, 0.5)
+        self.assertEqual(accuracy, 0.8)
+
+        labels = torch.zeros_like(labels)
+        threshold = select_threshold(probabilities, labels)
+        self.assertGreater(threshold, 1.0)
+        self.assertEqual(verification_accuracy(probabilities, labels, threshold), 1.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

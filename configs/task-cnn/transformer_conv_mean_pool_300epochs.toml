@@ -1,0 +1,22 @@
+# 训练预算对照。沿用 4 层和 7×7 网格，只把训练上限从 200 轮提高到 300 轮。
+# 用 --recipe translation 启用与基线一致的每轴 ±1 像素训练平移。
+data_dir = "data"
+run_dir = "runs/task-cnn/transformer_conv_mean_pool_300epochs"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "vit28_conv_mean_pool"
+embedding_dim = 128
+protocol = "closed-set"
+
+[training]
+batch_size = 128
+max_epochs = 300
+patience = 20
+learning_rate = 0.05
+learning_rate_decay = 0.99
+initial_momentum = 0.5
+maximum_momentum = 0.9
+momentum_ramp_epochs = 20
+weight_decay = 0.0005
+num_workers = 0

@@ -1,0 +1,23 @@
+# 有限预算下的扩展实验。沿用论文的仿射分布，每个基础对生成两个固定副本。
+data_dir = "data"
+run_dir = "runs/task1_paper/30k-affine2"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "paper105"
+
+[training]
+train_pairs = 30000
+validation_pairs = 10000
+test_pairs = 10000
+affine_copies = 2
+batch_size = 128
+max_epochs = 200
+patience = 20
+learning_rate = 0.01
+learning_rate_decay = 0.99
+initial_momentum = 0.5
+maximum_momentum = 0.9
+momentum_ramp_epochs = 20
+weight_decay = 0.0001
+num_workers = 0

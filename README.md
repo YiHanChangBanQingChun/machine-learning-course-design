@@ -1,0 +1,589 @@
+# Omniglot 单样本学习
+
+项目在 Omniglot 上复现 Koch 的孪生网络，实现对比损失、三元组损失和常规分类网络。任务 1–3 与任务 4 的方式 1 在新字符上做 20-way 1-shot 识别。任务 4 的方式 2 直接预测 1,623 个已知字符类别，ViT 扩展沿用该协议比较骨干与训练方案。[课程任务与实现核对](course-audit.md)
+
+[项目结构](#项目结构) · [环境与数据](#环境与数据) · [运行和归档](#运行和归档) · [任务 1 Koch 论文复现](#任务-1-koch-论文复现) · [任务 2 对比损失孪生网络](#任务-2-对比损失孪生网络) · [任务 3 三胞胎网络](#任务-3-三胞胎网络) · [任务 4 常规分类网络](#任务-4-常规分类网络) · [ViT 骨干对照](#vit-骨干对照)
+
+## 项目结构
+
+| 模块 | 命令入口 | 源码与配置 |
+| --- | --- | --- |
+| 任务 1 · Koch 复现 | `omniglot-learning` | [task1/](src/omniglot_learning/task1/) · [预设](configs/task1/) · [历史与专项配置](configs/task1/experiments/) |
+| 任务 2 · 对比损失 | `omniglot-contrastive` | [task2/](src/omniglot_learning/task2/) · [预设](configs/task2/) |
+| 任务 3 · 三元组损失 | `omniglot-triplet` | [task3/](src/omniglot_learning/task3/) · [预设](configs/task3/) |
+| 任务 4 · 常规分类 | `omniglot-classifier` | [task4/](src/omniglot_learning/task4/) · [预设](configs/task4/) |
+| 任务 4 扩展 · ViT | `python -m omniglot_learning.task_cnn.cli` | [task_cnn/](src/omniglot_learning/task_cnn/) · [实验配置](configs/task-cnn/) |
+
+每项任务从 `cli.py` 进入。`config.py` 读取配置，`model.py` 定义网络，`experiment.py` 组织训练和评估。数据划分、采样、CNN 编码器和评估工具由 [common/](src/omniglot_learning/common/) 共享。任务 2–4 与 ViT 补充实验的批量脚本位于 [script/](script/)，任务 2–4 的专项 TOML 位于 [script/script-cfg/](script/script-cfg/)。
+
+TOML 内的数据和运行路径仍相对于项目根目录解析。旧命令里的预设路径（例如 `--config configs/task2.toml`）会定位到对应的新文件。如果原位置有自定义文件，则优先读取该文件。
+
+结果和训练成本见 [AGENTS.md](AGENTS.md)，后续对照与完成状态见 [todos.md](todos.md)。[course-audit.md](course-audit.md) 对照作业要求和实现，[reference.md](reference.md) 汇总各任务对应的论文。
+
+## 环境与数据
+
+需要 Python 3.11 或更新版本。从项目目录的上一级执行对应的进入命令。已有环境可直接激活。以下示例在项目根目录创建虚拟环境。
+
+**macOS · zsh**
+
+```zsh
+cd machine-learning-course-design
+python3 -m venv .venv
+source .venv/bin/activate
+```
+
+**Windows 11 · PowerShell**
+
+```powershell
+Set-Location .\machine-learning-course-design
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+用 CUDA 训练时，先在该环境安装 CUDA 版 PyTorch，安装后用 `python -c "import torch; print(torch.cuda.is_available())"` 确认输出为 `True`。
+
+**安装项目命令**
+
+新建的空环境用 `python -m pip install -e .` 安装项目和依赖。已有 PyTorch 等项目依赖及 setuptools 时可用以下安装命令。从其他目录迁入项目后，在原环境中从新目录重新执行可编辑安装，以更新 CLI 指向。
+
+```text
+python -m pip install -e . --no-deps --no-build-isolation
+omniglot-learning --help
+omniglot-contrastive --help
+omniglot-triplet --help
+omniglot-classifier --help
+```
+
+后续打开新终端，回到项目目录并激活相同环境即可。也可从源码运行。zsh 在命令前加 `PYTHONPATH=src`，PowerShell 先设置 `$env:PYTHONPATH = 'src'`。任务 1–4 可分别用 `python -m omniglot_learning`、`python -m omniglot_learning.task2.cli`、`python -m omniglot_learning.task3.cli`、`python -m omniglot_learning.task4.cli` 启动。
+
+**Omniglot 数据**
+
+解压作者发布的两份数据到 `data/omniglot-py/`。该目录下应直接包含 `images_background/` 和 `images_evaluation/`，各自按字母表、字符目录存放 PNG。[背景集](https://github.com/brendenlake/omniglot/blob/master/python/images_background.zip) · [评估集](https://github.com/brendenlake/omniglot/blob/master/python/images_evaluation.zip)
+
+任务 1–3 和任务 4 的方式 1 共用 30／10／10 个训练、验证、测试字母表。各划分中每个字符分别使用 12／4／4 个书写编号。公开 PNG 的后缀用作字母表内书写编号，跨字母表的真实书写者身份无法从编号确认。验证固定使用 320 次查询。测试沿用 Lake 的 20 组公开轮次，每组 20 次查询、20 类各一张候选，共 400 次查询。[Lake 官方评估包](https://github.com/brendenlake/omniglot/blob/master/python/one-shot-classification/all_runs.zip)
+
+## 运行和归档
+
+1. 在项目根目录运行 `inspect` 核对数据划分和模型设置。通用参数写在子命令前，`--project-root` 可指定其他项目根目录。
+2. `train` 新建带时间戳的运行目录。各任务用验证准确率选最佳轮次和实验设置。任务 1–3 与任务 4 方式 1 按固定 320 次查询选模，任务 4 方式 2 及 ViT 按 6,492 张图的闭集验证准确率选模。
+3. 用相同配置运行 `evaluate`，需要时通过 `--run-dir` 定位归档。测试评估使用验证选中的权重。两种评估协议的准确率分别报告。
+4. `figures` 从相应运行目录导出图表。跨设备复制运行时一并保留配置、数据划分、检查点、日志和评估输出。
+
+| 归档文件 | 内容 |
+| --- | --- |
+| `config.json`、`environment.json`、`split.json` | 实验设置、实际设备与训练精度、数据划分与指纹 |
+| `checkpoint.pt`、`history.csv` | 续训状态与验证最优权重、逐轮指标与耗时 |
+| `validation.json` | 支持该文件的任务在训练后记录最佳轮次及验证指标。任务 1 的验证记录见历史日志和检查点 |
+| `metrics.json`、`predictions.json`、`figures/` | 正式测试汇总、逐样本预测、诊断图 |
+
+训练数据和 `runs/` 由 Git 忽略。克隆后按上文下载并解压数据，目录布局见[数据说明](data/omniglot-py/README.md)。评估、出图、续训和批量对照所需的已有运行可从本地归档复制到对应的 `runs/` 路径。归档缺失时，按各节的 CLI 示例重新训练。批量脚本优先使用 `OMNIGLOT_PYTHON` 指定的解释器，其次使用已存在的 `~/miniconda3/envs/omniglot/bin/python`，否则使用 PATH 中的 `python`。项目安装后可用 `python -m unittest discover -s tests -v` 检查数据、模型与配置。
+
+## 任务 1 Koch 论文复现
+
+### 选择运行入口
+
+| 名称 | 怎么选 | 输入与网络 | 默认预算与目录 |
+| --- | --- | --- | --- |
+| **course** | `--profile course`，省略入口时也使用它 | 图像缩放到 28×28，使用 `spatial28`，末层特征图为 256×3×3 | 30k 无增强，最多 200 轮。目录前缀为 `runs/task1_course` |
+| **paper** | `--profile paper` | 保留原生 105×105，按论文图 4 使用 10／7／4／4 的有效卷积，末层特征图为 256×6×6 | 30k 无增强，最多 200 轮。目录前缀为 `runs/task1_paper/30k` |
+| **spatial** | `--config configs/task1/experiments/spatial.toml` | 与当前 `course` 使用同一个 `spatial28` 网络 | 历史 30k 空间布局对照，最多 30 轮。目录前缀为 `runs/task1_spatial` |
+
+日常课程实验用 `course`，复现 Koch 等（2015）的原尺寸网络用 `paper`。需要复核旧 `spatial` 权重时，使用对应 TOML。更早的 28×28 初版 `valid28` 可通过 [baseline.toml](configs/task1/experiments/baseline.toml) 查阅。[课程配置](configs/task1/course.toml) · [论文配置](configs/task1/paper.toml) · [历史 spatial 配置](configs/task1/experiments/spatial.toml)
+
+### 检查、训练、评估和出图
+
+对同一次实验续训、评估或出图时，沿用训练时的配置及选项。
+
+**课程作业 · 28×28，90k 无增强**
+
+```text
+omniglot-learning --profile course --variant 90k inspect
+omniglot-learning --profile course --variant 90k train
+omniglot-learning --profile course --variant 90k evaluate
+omniglot-learning --profile course --variant 90k figures
+```
+
+**Windows CUDA · 论文版 105×105，90k 无增强，FP16 AMP**
+
+```powershell
+omniglot-learning --profile paper --variant 90k --amp inspect
+omniglot-learning --profile paper --variant 90k --amp train
+omniglot-learning --profile paper --variant 90k --amp evaluate
+omniglot-learning --profile paper --variant 90k --amp figures
+```
+
+- `inspect` 检查数据、输入尺寸、每轮有效训练对数及输出目录前缀。默认有 320 次验证查询和 400 次测试查询。
+- `train` 打印实际设备和运行目录。默认最多 200 轮，验证 one-shot 准确率连续 20 轮未提高即早停。第一行轮次指标在完成首轮训练和验证后打印。
+- 训练结束后运行 `evaluate`。它读取验证最优权重，执行固定的 400 次 20-way 测试和默认 10,000 对同类／异类测试。有评估结果后运行 `figures` 生成 SVG 和 300 dpi PNG。
+
+默认按 CUDA → MPS → CPU 选择设备。使用 `--amp` 训练时需要 CUDA，验证和测试使用 FP32 张量。在 Mac 上可直接评估已经训练完成的 AMP 权重，沿用 `--amp` 即可匹配原实验。
+
+### 续训与指定实验目录
+
+每次普通 `train` 创建带本地时间戳的目录。同一配置的 `train --resume`、`evaluate`、`predict` 和 `figures` 默认选择同一前缀下最新的运行。比如 `paper 90k --amp` 默认从 `runs/task1_paper/90k-amp_<时间戳>/` 选目录。需要明确选择某一次运行时，用 `--run-dir`。
+
+```text
+omniglot-learning --profile paper --variant 90k --amp train --resume
+omniglot-learning --profile paper --variant 90k --amp --run-dir runs/task1_paper/90k-amp_20261118-171425 evaluate
+```
+
+续训从 `checkpoint.pt` 中最近的完整轮次恢复。若中断时还没有检查点，普通 `train` 会创建新运行。跨机器复制时，保留运行目录与相同的 Omniglot 数据。遇到检查点签名不匹配时，核对原始 TOML、`--variant`、`--amp`、`--score-l2` 和数据指纹。
+
+历史 `spatial` 运行若已归档到 `runs/task1_spatial/`，按原配置复核。其他归档位置可通过 `--run-dir` 指定。
+
+```text
+omniglot-learning --config configs/task1/experiments/spatial.toml --run-dir runs/task1_spatial evaluate
+```
+
+### 改训练规模、增强或评分层 L2
+
+`course` 和 `paper` 都支持以下六个 `--variant`。省略时默认 `30k`。仿射组合为每个基础图像对增加八份副本。
+
+| 基础对数 | 无增强的选项／每轮对数 | 有增强的选项／每轮对数 |
+| ---: | --- | --- |
+| 30k | `30k`／30,000 | `30k-affine`／270,000 |
+| 90k | `90k`／90,000 | `90k-affine`／810,000 |
+| 150k | `150k`／150,000 | `150k-affine`／1,350,000 |
+
+Win11 日常实验可从 30k 或 90k AMP 开始。下面两条分别启动评分层 L2 对照和有限预算的仿射对照。
+
+```powershell
+omniglot-learning --profile paper --variant 30k --amp --score-l2 5e-4 train
+omniglot-learning --config configs/task1/experiments/paper_30k_affine2.toml --amp train
+```
+
+- **评分层 L2**的基线用第一条去掉 `--score-l2 5e-4` 后运行。默认 SGD `weight_decay=1e-4` 对应正则项 `λ‖W‖²` 的 λ 为 `5e-5`。该选项只覆盖评分层，`inspect` 显示实际的 `score_l2_penalty`。按固定验证集的 `validation_one_shot_accuracy` 筛选，再进行正式测试。
+- **小预算仿射增强**沿用论文的变换范围，30k 基础对加两份副本后每轮共 90k 对。可与 30k 无增强比较相同基础配对池，也可与 90k 无增强比较相同的每轮有效配对量。[两份仿射副本配置](configs/task1/experiments/paper_30k_affine2.toml)
+
+本地 90k 无增强归档中，28×28 课程版的 20-way 测试为 62.50%，105×105 论文版 AMP 为 61.00%。两组的输入、卷积布局、设备、精度及动量设置有差异。Win11 课程版 90k 加八份仿射副本在第 96 轮早停，最佳验证为 70.31%（225/320），正式 20-way 测试为 76.00%（304/400），成对测试为 89.95%。该运行使用旧版 SGD 动量与仿射设置，每轮中位耗时 1,284.9 秒。[结果与历史配置](AGENTS.md#本地归档结果)
+
+需要自定义实验时，复制已有 TOML 并通过 `--config` 选定。`device` 和 `run_dir` 写在顶层，`max_epochs`、`train_pairs` 和 `affine_copies` 写在 `[training]`，逐层优化参数写在对应的 `[layers.层名]`。`--config` 与 `--profile`、`--variant` 分别互斥。
+
+### 手动预测一张图
+
+准备一张原始 105×105 PNG，以及同一字母表中 20 个不同字符的候选 PNG，每个字符一张。课程版会自动缩放。以下示例将查询图放在项目根目录的 `query.png`，将 20 张候选放入 `support/`。沿用训练选项以加载该次实验的最佳权重。
+
+**macOS · zsh**
+
+```zsh
+omniglot-learning --profile course --variant 90k predict --query query.png --support support/*.png
+```
+
+**Windows 11 · PowerShell**
+
+```powershell
+$support = @(Get-ChildItem -LiteralPath '.\support' -Filter '*.png' -File | Sort-Object Name | ForEach-Object { $_.FullName })
+omniglot-learning --profile paper --variant 90k --amp predict --query query.png --support @support
+```
+
+`candidate` 是选中的图片，`candidates` 是全部候选及同类概率。想核对单次预测是否正确时，候选中放一张与查询同类的不同图像。
+
+### 输出文件与评测口径
+
+| 文件 | 内容 |
+| --- | --- |
+| `config.json`、`environment.json`、`split.json` | 完整配置、实际设备与训练精度、数据划分及指纹 |
+| `checkpoint.pt`、`history.csv` | 最近一轮和最优权重、每轮准确率及耗时。CUDA 运行还记录训练吞吐和显存峰值 |
+| `metrics.json`、`predictions.json` | 测试总体指标及 400 次逐查询预测 |
+| `figures/` | 训练曲线、网络结构、卷积核和真实测试错例 |
+
+成对测试使用验证集选定的同类概率阈值。
+
+网络由共享 CNN 提取 4096 维 sigmoid 特征，用可学习的加权绝对差评分，并以二元交叉熵和 SGD 训练。论文版沿用论文结构和动量更新规则，公开数据用于重建配对和验证查询，逐层参数以本地配置为准。论文指标、历史布局对照与运行耗时见 [AGENTS.md](AGENTS.md)。[Koch 等（2015），§3–4](https://www.cs.toronto.edu/~zemel/documents/oneshot1.pdf)
+
+## 任务 2 对比损失孪生网络
+
+### 选择运行入口
+
+| 名称 | 怎么选 | 输入与网络 | 默认目录前缀 |
+| --- | --- | --- | --- |
+| **course** | `--profile course`，省略时默认 | 28×28，`spatial28`，末层特征图为 256×3×3 | `runs/task2_course` |
+| **paper** | `--profile paper` | 原生 105×105，`paper105`，末层特征图为 256×6×6 | `runs/task2_paper/30k` |
+
+课程版用于 28×28 作业实验。论文尺寸版沿用任务 1 的 10／7／4／4 有效卷积，可与课程版比较输入尺寸和卷积布局的共同变化。两版均使用同一数据划分、配对种子和 20-way 测试。[课程配置](configs/task2/course.toml) · [论文尺寸配置](configs/task2/paper.toml)
+
+### 网络与损失
+
+用一套从头训练的共享 CNN 编码图像对的两张灰度图。四层卷积的通道数为 64／128／128／256，每层之后使用 ReLU，前三层再做 2×2 最大池化。最后一层特征图展平后，经线性层得到默认 128 维向量，再做 L2 归一化。
+
+训练在同一字母表内采样正负对，各占一半。正对取同一个字符的两张不同图，负对取两个不同字符。设 `y=1` 为同类，`y=0` 为异类。令 $d=\lVert h_1-h_2\rVert_2$ 表示两个嵌入的欧氏距离。训练损失取一批图像对的下式平均值。
+
+$$
+L = y d^2 + (1-y)\max(0, m-d)^2
+$$
+
+正对距离越小，损失越低。负对只在距离小于间隔 $m$ 时受到惩罚。归一化后的欧氏距离在 $[0,2]$ 内，间隔取 $0<m<2$。默认间隔为 1.0。两版均使用 SGD，种子为 42，每轮 30,000 对、无增强，批大小 128，最多 200 轮，早停耐心 20 轮。
+
+### 验证集选参和正式测试
+
+两种尺寸各自用验证集选择间隔和距离度量。在同一尺寸下固定种子、配对池和训练预算，比较间隔 0.5、1.0 和 1.5。用 `inspect` 核对实际配置、划分及查询数。
+
+**课程版 · 28×28**
+
+```text
+omniglot-contrastive inspect
+omniglot-contrastive --margin 0.5 train
+omniglot-contrastive train
+omniglot-contrastive --margin 1.5 train
+```
+
+**Windows CUDA · 论文尺寸版 105×105，FP16 AMP**
+
+```powershell
+omniglot-contrastive --profile paper --amp inspect
+omniglot-contrastive --profile paper --amp --margin 0.5 train
+omniglot-contrastive --profile paper --amp train
+omniglot-contrastive --profile paper --amp --margin 1.5 train
+```
+
+- 每轮在相同的 320 次验证查询上比较欧氏距离 $\lVert h_q-h_s\rVert_2$ 和曼哈顿距离 $\lVert h_q-h_s\rVert_1$。欧氏距离与训练目标一致。对单位嵌入，欧氏距离和余弦距离的排序等价，因此选用曼哈顿距离作为另一项排序对照。
+- 每个间隔保留验证答对数最高的轮次及距离度量。并列优先保留较早轮次，同一轮次则优先欧氏距离。当最佳答对数连续 20 轮未提高时触发早停。
+- 各训练完成后，按各自 `validation.json` 的 `one_shot_accuracy` 比较间隔。若并列，可优先默认间隔 1.0。选定后沿用对应选项运行 `evaluate`。下面以两版都选中 0.5 为例。测试读取已选定的权重和距离度量，将每次查询最近候选的类别作为预测。
+
+```text
+omniglot-contrastive --margin 0.5 evaluate
+omniglot-contrastive --profile paper --amp --margin 0.5 evaluate
+```
+
+每次新训练都会创建带时间戳的运行目录，使用配置中的 `run_dir` 作前缀。命令行指定 `--margin` 时，前缀增加 `-margin-<数值>`。指定 `--amp` 时再增加 `-amp`，CUDA 混合精度仅作用于网络训练，归一化、距离、损失和评估均用 FP32。续训和评估默认使用同一前缀下最新的运行，也可用 `--run-dir` 指明某次运行目录。更换对数、增强或训练预算时，复制对应的 TOML 并用 `--config` 指定，省略 `--profile`。
+
+```text
+omniglot-contrastive --margin 0.5 train --resume
+```
+
+### 课程版配对规模与间隔网格
+
+补充实验固定种子 42 和批大小 128，比较 30k 无增强、90k 无增强、30k 加两份仿射副本。后两组每轮均为 90k 对。每种配置比较间隔 0.5、1.0、1.5。macOS 批量脚本复用三个已有的 30k 无增强基线，依次训练、测试和制图另外六组。
+
+```zsh
+bash script/run_task2_course_grid.sh
+omniglot-contrastive --config script/script-cfg/task2_course_90k.toml --margin 1.5 train
+```
+
+第二条命令可单独复跑一组。90k 无增强的间隔 1.0 和 1.5 都在验证集答对 222/320，按脚本的并列顺序选中 1.0。两组的 400 次正式测试分别为 71.00% 和 76.00%。另有原尺寸 105×105、30k、间隔 0.5 的归档，测试为 72.50%。尺寸对照同时改变输入和卷积布局。[九组网格结果](AGENTS.md#任务-2--课程版配对规模与间隔网格) · [尺寸对照](AGENTS.md#任务-2--论文尺寸版与课程版对照)
+
+### 输出文件
+
+| 文件 | 内容 |
+| --- | --- |
+| `config.json`、`environment.json`、`split.json` | 实验配置、设备与精度、划分及数据指纹 |
+| `checkpoint.pt`、`history.csv` | 最近轮和验证最优权重，逐轮训练与验证损失、两种距离的验证准确率及耗时 |
+| `validation.json` | 最佳轮次、选定距离、验证准确率及两种度量在该轮的结果 |
+| `metrics.json`、`predictions.json` | 400 次测试查询的总体和分字母表准确率、成对对比损失，以及每次查询的候选距离、正确位置和预测位置 |
+
+### 制图
+
+```text
+omniglot-contrastive figures
+omniglot-contrastive figures --margin-run "runs/task2_course-margin-0.5_<时间戳>" --margin-run "runs/task2_course-margin-1.5_<时间戳>"
+omniglot-contrastive --profile paper figures --architecture-only figures/task2/paper
+```
+
+普通 `figures` 从当前运行的 `config.json`、`history.csv` 和 `validation.json` 读取数据，导出 `contrastive_architecture` 和 `training_curves`。训练曲线标出选中的验证轮次和距离。沿用训练所用的选项定位运行，或用 `--run-dir` 指定归档。
+
+将上例的时间戳替换为已完成的运行目录名。重复使用 `--margin-run` 可将这些运行和当前运行一起绘制为 `margin_selection`。每个间隔的两条准确率均取自**该间隔选出的同一检查点**。对照要求各运行的图像数据指纹、种子、网络、训练预算及数值精度一致，并为每个间隔选定一份运行。间隔图另需 `split.json`，选参用验证记录即可。
+
+默认输出到当前运行的 `figures/`，每张图同时导出可编辑文字的 SVG 与 300 dpi PNG。`--architecture-only OUTPUT_DIR` 根据配置向指定目录单独导出结构图，可在训练开始前使用。
+
+## 任务 3 三胞胎网络
+
+### 运行入口
+
+| 名称 | 怎么选 | 输入与网络 | 默认批大小与目录前缀 |
+| --- | --- | --- | --- |
+| **course** | `--profile course`，默认 | 28×28，`spatial28` | 128 个三元组，`runs/task3_course` |
+| **paper** | `--profile paper` | 原生 105×105，`paper105` | 64 个三元组，`runs/task3_paper/30k` |
+
+两版默认每轮 30,000 个基础训练三元组，10,000 个固定验证三元组，种子为 42。使用 SGD，最多 200 轮，验证准确率连续 20 轮未提高时早停。原尺寸版复用 Koch 的卷积布局，较小的批次用于控制三个分支同时反向传播的内存成本。[课程配置](configs/task3/course.toml) · [原尺寸配置](configs/task3/paper.toml)
+
+### 三个分支与三元组损失
+
+每个三元组由锚点 $x_a$、同类正样本 $x_p$ 和异类负样本 $x_n$ 组成。锚点与正样本是同一字符的两张不同图像。负样本取自同一字母表的另一个字符，并与正样本使用相同的书写编号，对应评测时在同一书写编号的候选图中作比较。采样限定在当前划分，按字母表均衡分配，允许重复抽中同一个三元组。训练集与验证集分别固定采样，训练每轮重新打乱访问顺序。配置 `affine_copies` 可为训练三元组增加可复现的仿射副本。
+
+锚点、正样本和负样本经过同一个 CNN。图像依次通过四层卷积和 ReLU，前三层后做最大池化，末层展平，经线性层得到默认 128 维特征再做 L2 归一化。记三张图的归一化嵌入为 $h_a,h_p,h_n$。训练最小化批次平均三元组损失。
+
+$$
+d_{ap}=\lVert h_a-h_p\rVert_2^2,\qquad
+d_{an}=\lVert h_a-h_n\rVert_2^2,\qquad
+L=\max(0,d_{ap}-d_{an}+m).
+$$
+
+当负样本到锚点的平方距离比正样本至少大 $m$ 时，该三元组损失为零。默认间隔为 0.2，可在 $0<m<4$ 内配置。验证会记录正、负平方距离均值、损失及违反间隔的三元组比例。间隔会直接改变损失值，跨间隔时以验证 one-shot 准确率比较。
+
+### 核查、选参和测试
+
+**课程版 · 28×28**
+
+```text
+omniglot-triplet inspect
+omniglot-triplet --margin 0.1 train
+omniglot-triplet train
+omniglot-triplet --margin 0.5 train
+```
+
+**Windows CUDA · 105×105，FP16 AMP**
+
+```powershell
+omniglot-triplet --profile paper --amp inspect
+omniglot-triplet --profile paper --amp --margin 0.1 train
+omniglot-triplet --profile paper --amp train
+omniglot-triplet --profile paper --amp --margin 0.5 train
+```
+
+每轮对固定的 320 次验证查询计算欧氏 1-最近邻准确率，保留答对数最多的权重，并列时取较早轮次。每种输入尺寸分别比较间隔 0.1、0.2、0.5 在 `validation.json` 中的 `one_shot_accuracy`。间隔并列时可优先默认的 0.2。选定间隔后沿用原选项运行 `evaluate`。例如课程版选中默认间隔，运行 `omniglot-triplet evaluate`。原尺寸 AMP 版选中 0.1，运行 `omniglot-triplet --profile paper --amp --margin 0.1 evaluate`。
+
+测试使用验证最优权重，在原有 400 次查询中从每次的 20 张候选选出欧氏距离最小的一张。欧氏距离和平方欧氏距离的排序相同，评估输出为欧氏距离。AMP 训练时归一化、平方距离和损失使用 FP32，验证和测试全程使用 FP32。
+
+同一配置默认使用最新的带时间戳运行目录，也可用 `--run-dir` 选定某次运行。续训沿用原配置，例如 `omniglot-triplet --margin 0.1 train --resume`。用 `--margin` 覆盖时目录前缀追加 `-margin-<数值>`，用 `--amp` 时追加 `-amp`。需要更换三元组数、仿射副本或训练预算时，复制对应 TOML 后使用 `--config`。
+
+### 课程版间隔与种子对照
+
+补充实验固定每轮 30k 三元组、批大小 128 和无增强。脚本复用 seed 42 的间隔 0.2、0.5 基线，补跑 0.75，并在 seed 43 下运行三个间隔。训练采样与验证查询随种子变化，同一种子内比较验证结果，全部运行共用 400 次正式测试。
+
+```zsh
+bash script/run_task3_course_grid.sh
+omniglot-triplet --config script/script-cfg/task3_course_seed43.toml --margin 0.75 train
+```
+
+第二条命令可单独复跑 seed 43 与间隔 0.75。两种子的验证优胜间隔分别为 0.5 与 0.75，相应测试为 78.75% 和 79.25%。[间隔与种子结果](AGENTS.md#任务-3--间隔与种子补充对照)
+
+### 输出文件
+
+| 文件 | 内容 |
+| --- | --- |
+| `config.json`、`environment.json`、`split.json` | 配置、设备与精度、数据划分与指纹 |
+| `checkpoint.pt`、`history.csv` | 最近轮与验证最优权重、逐轮损失、验证准确率、距离统计和耗时 |
+| `validation.json` | 最佳轮次的验证准确率、间隔和三元组诊断 |
+| `metrics.json`、`predictions.json` | 400 次测试的总体与分字母表准确率、每次查询的候选距离和预测位置 |
+
+### 制图
+
+```text
+omniglot-triplet figures
+omniglot-triplet --profile paper --amp --margin 0.1 figures
+omniglot-triplet --profile course figures --architecture-only figures/task3/course
+```
+
+从实验的 `config.json`、`history.csv` 和 `validation.json` 导出 `triplet_architecture`、`training_curves` 和 `triplet_diagnostics`。诊断图上栏展示验证锚点到正、负样本的平方距离均值，下栏展示违反间隔的三元组比例。沿用训练的选项，或用 `--run-dir` 选定归档。每张图的 SVG 与 300 dpi PNG 保存到运行目录的 `figures/`。单独导出结构图时以所选配置为准。
+
+## 任务 4 常规分类网络
+
+### 网络与数据划分
+
+两种方式分别从头训练分类器。单张灰度图经四层卷积、ReLU 和三次最大池化，展平后通过线性层得到默认 128 维 ReLU 特征，再用多类线性分类头输出 logits。卷积层和特征层使用 Kaiming 初始化。训练用真实字符标签和多类交叉熵。标签由字母表和字符目录共同确定。两种方式的选模及测试遵循各自的评估协议。课程讲义《期末大作业》第 7 页说明两种划分。
+
+| 讲义方式 | 命令选项 | 训练及类别处理 | 验证与测试 |
+| --- | --- | --- | --- |
+| 方式 1 | `--protocol one-shot`，默认 | 沿用任务 1–3 的字母表划分，训练集 964 类、11,568 张图。分类头覆盖训练类 | 提取分类头前的特征，经 L2 归一化做欧氏 1-最近邻。以固定 320 次验证查询的准确率选权重，再测固定 400 次 20-way 1-shot 查询 |
+| 方式 2 | `--protocol closed-set` | 50 个字母表的 1,623 类共享同一套类别编号。每类按书写编号 01–12／13–16／17–20 划入训练／验证／测试，共 19,476／6,492／6,492 张图 | 直接取 logits 最大的类别。在 6,492 张验证图上按准确率选权重，再对 6,492 张测试图报告端到端准确率 |
+
+方式 1 的测试类别由每轮的候选图提供，其准确率可与任务 1–3 做同清单对照。方式 2 的训练和测试共享类别，测试衡量对这些类别的新书写样本的分类能力。
+
+### 核查、训练和测试
+
+`course` 默认使用 28×28 输入和批大小 128。`paper` 使用原生 105×105 输入和批大小 64。两版均默认种子 42、SGD 初始学习率 0.05、最多 200 轮，验证准确率连续 20 轮未提高时早停。[课程配置](configs/task4/course.toml) · [原尺寸配置](configs/task4/paper.toml)
+
+**课程版 · 两种方式分别训练**
+
+```text
+omniglot-classifier --protocol one-shot inspect
+omniglot-classifier --protocol one-shot train
+omniglot-classifier --protocol one-shot evaluate
+
+omniglot-classifier --protocol closed-set inspect
+omniglot-classifier --protocol closed-set train
+omniglot-classifier --protocol closed-set evaluate
+```
+
+**Windows CUDA · 105×105，FP16 AMP**
+
+```powershell
+omniglot-classifier --profile paper --amp --protocol one-shot train
+omniglot-classifier --profile paper --amp --protocol one-shot evaluate
+
+omniglot-classifier --profile paper --amp --protocol closed-set train
+omniglot-classifier --profile paper --amp --protocol closed-set evaluate
+```
+
+默认运行目录位于 `runs/task4/course/` 或 `runs/task4/paper/`，目录名为 `one-shot_<时间戳>` 或 `closed-set_<时间戳>`。AMP 运行的目录名示例为 `one-shot-amp_<时间戳>`。续训和评估复用原训练配置，并默认读取同一前缀的最新运行。可用 `--run-dir` 指定已有运行。例行续训使用 `omniglot-classifier --protocol closed-set train --resume`。修改训练预算或设备时可复制对应 TOML 并用 `--config` 指定。验证和测试使用 FP32。
+
+### 课程版权重衰减对照
+
+两种方式各自在固定划分、种子 42、批大小 128、初始学习率 0.05 的条件下，比较 `weight_decay=1e-4` 和 `5e-4`。macOS 脚本复用两个默认衰减基线，依次训练、测试和制图两个 `5e-4` 运行。
+
+```zsh
+bash script/run_task4_course_weight_decay.sh
+omniglot-classifier --config script/script-cfg/task4_course_wd_5e-4.toml --protocol closed-set train
+```
+
+第二条命令可单独复跑方式 2。两种方式都按各自的验证准确率选中 `5e-4`。方式 1 的 20-way 测试为 71.25%（285/400），方式 2 的闭集测试为 71.03%（4,611/6,492）。后一组用作 ViT 对照的 CNN 基线。[权重衰减结果](AGENTS.md#任务-4--权重衰减补充对照)
+
+### 输出文件
+
+| 文件 | 内容 |
+| --- | --- |
+| `config.json`、`environment.json`、`split.json`、`labels.json` | 配置、运行设备与精度、数据划分及指纹、分类头的类别编号 |
+| `checkpoint.pt`、`history.csv` | 最近轮与验证最优权重、逐轮损失、准确率和耗时 |
+| `validation.json` | 最佳轮次的验证准确率、答对数及样本数，以及对应的评估协议 |
+| `metrics.json`、`predictions.json` | 测试汇总。方式 1 记录每次查询的最近邻预测，方式 2 记录每张测试图的类别预测 |
+
+### 制图
+
+```text
+omniglot-classifier --protocol one-shot figures
+omniglot-classifier --protocol closed-set evaluate
+omniglot-classifier --protocol closed-set figures
+omniglot-classifier --profile course figures --architecture-only figures/task4/course
+```
+
+两种方式各自从运行的 `config.json`、`history.csv` 和 `validation.json` 导出 `classifier_architecture` 和 `training_curves`。结构图展示共同的 CNN 和两条测试路径。方式 1 的曲线展示训练交叉熵和 20-way 验证准确率。方式 2 的曲线展示训练与验证交叉熵及分类准确率。
+
+闭集运行完成 `evaluate` 后，`figures` 还会从 `predictions.json` 和本地 Omniglot 图像生成 `closed_set_confusions`。图中的代表性错例、预测类别参考图和错分次数来自同一次闭集测试，条形标注中的分母是该真实类别的测试样本数。跨机器作图时使用本机配置中的 `data_dir` 定位图像。
+
+沿用训练的选项，或用 `--run-dir` 选定归档。结果保存为 SVG 和 300 dpi PNG，写入各自运行目录的 `figures/`。`--architecture-only` 向指定目录导出结构图。
+
+### ViT 骨干对照
+
+沿用方式 2 的 28×28 图像、每类 12／4／4 划分和 1,623 类分类头。训练初始配置为 seed 42、batch 128、SGD、学习率 0.05、权重衰减 5e-4、最多 200 轮、早停耐心 20 轮。在 6,492 张验证图上按准确率选权重，同时记录交叉熵和训练成本。[基线实验记录](AGENTS.md#任务-4--方式-2-的-transformer-骨干对照)
+
+| 配置 | 图像 token 入口 | 分类特征读出 | 最佳验证／正式测试 |
+| --- | --- | --- | --- |
+| [CNN 基线](configs/task-cnn/cnn.toml) | 四层卷积 | 128 维特征 | 71.95%／71.03% |
+| [原始 ViT（默认）](configs/task-cnn/transformer.toml) | 不重叠的 4×4 图块线性投影 | CLS | 65.62%／64.19% |
+| [卷积入口 ViT](configs/task-cnn/transformer_conv_stem.toml) | 两层 3×3、步长 2 的卷积，中间用 GELU | CLS | 74.20%／73.07% |
+| [平均读出 ViT](configs/task-cnn/transformer_mean_pool.toml) | 4×4 图块线性投影 | 图块等权平均 | 71.09%／71.27% |
+| [卷积入口＋平均读出](configs/task-cnn/transformer_conv_mean_pool.toml) | 两层 3×3、步长 2 的卷积 | 图块等权平均 | 75.08%／73.64% |
+| [卷积入口＋SeqPool](configs/task-cnn/transformer_conv_seq_pool.toml) | 两层 3×3、步长 2 的卷积 | 图块可学习加权平均 | 73.07%／72.46% |
+
+ViT 各组都让 49 个图像 token 与一个 CLS token 通过四层自注意力编码器。两种图块汇总都只读取图像 token。SeqPool 用一个无偏置的共享线性层为每个 token 计算分数，在 49 个位置上做 softmax，最后加权求和。分数层从零初始化，初始权重与等权平均一致。卷积入口的等权平均组有 1,027,959 个参数，加权组只多 128 个打分参数。两组在编码时使用同一套 CLS 与图块序列，以比较分类前汇总方式的影响。各组读出 128 维后做 LayerNorm、ReLU，再送入相同规格的线性分类头。[CCT 原论文 §3.3](https://arxiv.org/pdf/2104.05704#page=5)
+
+上轮保持同一数据和训练设置。卷积入口比原 ViT 多答对 557 张验证图，平均读出多答对 355 张。最新批量实验按验证准确率选中卷积入口＋等权平均。固定这个结构，平移增强组的验证／正式测试为 **81.85%／80.96%**，AdamW 组为 **45.44%／43.27%**。平移增强组从第 200 轮续训至第 296 轮后，验证／正式测试为 **82.98%／82.27%**，使用验证最优的第 276 轮权重。[结构对照记录](AGENTS.md#vit-结构补充对照) · [批量实验结果](AGENTS.md#vit-卷积读出与训练方案对照) · [续训与结构扩展](AGENTS.md#vit-容量轮次与网格对照)
+
+#### 批量运行补充实验
+
+在项目根目录运行 [ViT 批量脚本](script/run_vit_followups.sh)。脚本默认直接使用 `~/miniconda3/envs/omniglot/bin/python`，也可通过 `OMNIGLOT_PYTHON` 指定已安装项目依赖的解释器。
+
+```zsh
+bash script/run_vit_followups.sh
+```
+
+脚本复用已完成的「卷积入口＋CLS」归档，先训练卷积入口的等权平均组和 SeqPool 组，再从三种读出中按最佳验证正确数选结构。在同一个入选结构上分别训练平移增强组和 AdamW 组。两组共用该结构的无增强 SGD 归档作为基线。验证同分时优先已有基线或较早的方案。
+
+默认运行四组训练与验证对照，并打印每组的实际归档目录。加 `--evaluate` 会对最终验证优选组运行正式测试并制图。可以用 `--baseline-run 目录` 指定另一份与卷积入口＋CLS 预设匹配的归档。每次启动新建四份归档，单组中断时可用训练时的 `--config`、`--recipe` 和打印的 `--run-dir` 执行 `train --resume`。
+
+#### 复跑已有骨干对照
+
+在项目根目录激活 Omniglot 环境后运行。省略 `--config` 时使用原始 ViT。下面以卷积入口为例，平均读出使用对应 TOML。
+
+```zsh
+PYTHONPATH=src python -m omniglot_learning.task_cnn.cli --config configs/task-cnn/transformer_conv_stem.toml inspect
+PYTHONPATH=src python -m omniglot_learning.task_cnn.cli --config configs/task-cnn/transformer_conv_stem.toml train
+PYTHONPATH=src python -m omniglot_learning.task_cnn.cli --config configs/task-cnn/transformer_conv_stem.toml compare-validation
+```
+
+`compare-validation` 核对划分指纹、种子、训练设置和精度，从归档比对最佳验证准确率、同轮交叉熵和耗时。默认对照原始 ViT 的 `closed-set_20261121-172323`。若换种子复验，在子命令后用 `--baseline-run` 指定相同种子的基线。也可查看 `history.csv` 第 20、40 轮的验证准确率，判断改动是否影响收敛速度。
+
+#### 组合结构与 SeqPool
+
+先将「卷积入口＋平均读出」与「卷积入口＋CLS」比较，再将「卷积入口＋SeqPool」与同入口的等权平均比较。三组使用相同数据、精度及 SGD 设置。下面的首组对照用已归档的卷积入口 CLS 运行作基线。
+
+```zsh
+vit_module=omniglot_learning.task_cnn.cli
+cls_run=runs/task-cnn/transformer_conv_stem/closed-set_20261121-212134
+mean_config=configs/task-cnn/transformer_conv_mean_pool.toml
+seq_config=configs/task-cnn/transformer_conv_seq_pool.toml
+
+PYTHONPATH=src python -m "$vit_module" --config "$mean_config" train
+PYTHONPATH=src python -m "$vit_module" --config "$mean_config" compare-validation --baseline-run "$cls_run"
+PYTHONPATH=src python -m "$vit_module" --config "$seq_config" train
+```
+
+把 `mean_run` 改成平均读出组训练时打印的 `run_dir`，再运行 SeqPool 的验证对照。需要锁定比较组时，在子命令前加 `--run-dir`。
+
+```zsh
+mean_run=runs/task-cnn/transformer_conv_mean_pool/closed-set_实际时间戳
+PYTHONPATH=src python -m "$vit_module" --config "$seq_config" compare-validation --baseline-run "$mean_run"
+```
+
+#### 在同一结构上对照平移和 AdamW
+
+按验证准确率选定一个 ViT 结构，保留该结构的无增强 SGD 归档作为共同基线。两个方案分别启动，使用同一个结构 TOML。方案配置位于 [recipes/](configs/task-cnn/recipes/)。
+
+| 方案 | 改动 |
+| --- | --- |
+| `--recipe translation` | 仅训练图做零填充的整数平移，水平和竖直各从 −1、0、1 像素均匀抽样。沿用原划分与每轮样本数 |
+| `--recipe adamw` | AdamW 目标学习率 `3e-4`，权重衰减 `0.01`，第 1 轮为 `6e-5`，第 5 轮达到峰值，随后按总轮次预算余弦衰减至 `3e-6`。这组比较优化器及其学习率方案 |
+
+以下以已归档的「卷积入口＋CLS」为例。若验证选中其它结构，将 `winner_config` 和 `clean_run` 一起换成该结构的 TOML 和原始 SGD 运行目录。
+
+```zsh
+vit_module=omniglot_learning.task_cnn.cli
+winner_config=configs/task-cnn/transformer_conv_stem.toml
+clean_run=runs/task-cnn/transformer_conv_stem/closed-set_20261121-212134
+
+PYTHONPATH=src python -m "$vit_module" --config "$winner_config" --recipe translation train
+PYTHONPATH=src python -m "$vit_module" --config "$winner_config" --recipe translation \
+    compare-validation --baseline-run "$clean_run" --change translation
+
+PYTHONPATH=src python -m "$vit_module" --config "$winner_config" --recipe adamw train
+PYTHONPATH=src python -m "$vit_module" --config "$winner_config" --recipe adamw \
+    compare-validation --baseline-run "$clean_run" --change optimizer
+```
+
+每次新训练按时间戳单独归档。结构实验使用对应 TOML 的 `run_dir`，平移和 AdamW 在根目录名称上分别附加 `-translation` 和 `-adamw`。续训、评估和制图沿用训练时的 `--config` 与 `--recipe`。验证比较中，`--change` 默认是 `architecture`。平移和优化方案对照允许相应的训练设置变化，并核验其它条件。
+
+#### 容量、轮次与网格对照
+
+本轮复用验证准确率 **81.85%（5,314/6,492）** 的「卷积入口＋等权平均＋平移」归档作为共同基线。输入固定 28×28，沿用原闭集划分、seed 42、batch 128、SGD 和每轴最多 1 像素的训练平移。每组只改一个条件，按验证正确数选权重，并记录交叉熵和耗时。[基线结果](AGENTS.md#vit-卷积读出与训练方案对照)
+
+| 对照 | 配置 | 层数 | 图像 token 网格 | 轮次上限 | 参数量 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 增加编码器深度 | [depth6](configs/task-cnn/transformer_conv_mean_pool_depth6.toml) | 6 | 7×7 | 200 | 1,424,503 |
+| 延长训练 | [300epochs](configs/task-cnn/transformer_conv_mean_pool_300epochs.toml) | 4 | 7×7 | 300 | 1,027,959 |
+| 加密图像 token | [grid14](configs/task-cnn/transformer_conv_mean_pool_grid14.toml) | 4 | 14×14 | 200 | 1,046,775 |
+
+密网格组仅将第二层 3×3 卷积的步长从 2 改为 1。所有组保留 128 维特征、4 个注意力头和等权平均读出。可用 `inspect` 查看编码器层数和 token 网格。密网格的注意力遍历位置更多，实际单轮耗时与内存按运行记录比较。
+
+在项目根目录用 [批量脚本](script/run_vit_scaling.sh) 依次运行三组。脚本使用项目的 Omniglot Python，也可由 `OMNIGLOT_PYTHON` 指定解释器。
+
+```bash
+bash script/run_vit_scaling.sh
+```
+
+脚本从原 SGD 归档的第 200 轮权重和优化器状态起接续延长组，为它创建独立运行目录并写入 `continuation.json`。早停耐心仍为 20 轮，继续沿用原绝对轮次的学习率和动量。延长组的 `history.csv` 包含来源的前 200 轮，累计训练耗时也包含这段历史。默认完成训练与验证对照，添加 `--evaluate` 可对最终验证优选组做正式测试和制图。
+
+也可单独运行任一配置。下面的三条命令复用相同的平移方案。
+
+```zsh
+vit_module=omniglot_learning.task_cnn.cli
+baseline=runs/task-cnn/transformer_conv_mean_pool-translation/closed-set_20261121-235025
+long_config=configs/task-cnn/transformer_conv_mean_pool_300epochs.toml
+
+PYTHONPATH=src python -m "$vit_module" --config configs/task-cnn/transformer_conv_mean_pool_depth6.toml --recipe translation train
+PYTHONPATH=src python -m "$vit_module" --config "$long_config" --recipe translation train --extend-from "$baseline"
+PYTHONPATH=src python -m "$vit_module" --config configs/task-cnn/transformer_conv_mean_pool_grid14.toml --recipe translation train
+```
+
+延长组用下列命令同时比较最终验证结果和共同已完成轮次内的最佳成绩。结构候选使用各自的配置和 `--change architecture`。需要锁定某次候选运行时，在子命令前加 `--run-dir`。
+
+```zsh
+PYTHONPATH=src python -m "$vit_module" --config "$long_config" --recipe translation \
+    compare-validation --baseline-run "$baseline" --change training_budget
+```
+
+延长组还可用普通 `train` 从头跑同一份 300 轮配置。新归档生成后，如中途暂停，可使用原 `--config`、`--recipe` 和新目录的 `--run-dir` 执行 `train --resume`。
+
+#### 正式测试与出图
+
+按验证结果选定配置后运行以下命令。例子使用卷积入口 SGD 组，若选中平移或 AdamW 组，同时加上该组的 `--recipe`。
+
+```zsh
+PYTHONPATH=src python -m omniglot_learning.task_cnn.cli --config configs/task-cnn/transformer_conv_stem.toml evaluate
+PYTHONPATH=src python -m omniglot_learning.task_cnn.cli --config configs/task-cnn/transformer_conv_stem.toml figures
+```
+
+`compare` 逐图比较已测试的 CNN 与 ViT，要求训练设置一致。用默认的 `5e-4` CNN 与上例的卷积入口 SGD 组比较，可运行下列命令。也可用 `--cnn-run` 和 `--transformer-run` 选定两个归档。
+
+```zsh
+PYTHONPATH=src python -m omniglot_learning.task_cnn.cli --config configs/task-cnn/transformer_conv_stem.toml compare
+```

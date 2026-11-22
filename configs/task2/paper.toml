@@ -1,0 +1,26 @@
+# 任务 2 原尺寸对照。卷积沿用 Koch 图 4，输出为对比学习嵌入。
+data_dir = "data"
+run_dir = "runs/task2_paper/30k"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "paper105"
+embedding_dim = 128
+margin = 1.0
+
+[training]
+# 原尺寸对照保持与任务 2 课程版相同的图像对、轮数和训练参数。
+train_pairs = 30000
+validation_pairs = 10000
+test_pairs = 10000
+affine_copies = 0
+batch_size = 128
+max_epochs = 200
+patience = 20
+learning_rate = 0.01
+learning_rate_decay = 0.99
+initial_momentum = 0.5
+maximum_momentum = 0.9
+momentum_ramp_epochs = 20
+weight_decay = 0.0001
+num_workers = 0

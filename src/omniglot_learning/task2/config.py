@@ -1,0 +1,106 @@
+"""加载任务 2 的网络、对比损失和训练配置。"""
+
+from dataclasses import asdict, dataclass
+from math import isfinite
+from pathlib import Path
+import tomllib
+
+from ..common.backbone import ARCHITECTURE_IMAGE_SIZES
+from ..common.config import TrainingConfig, resolve_config_path
+
+
+def validate_margin(margin: float) -> None:
+    """检查间隔是否落在归一化嵌入的有效欧氏距离范围内。
+
+    Args:
+        margin (float): 希望异类对达到的最小欧氏距离。
+
+    Raises:
+        ValueError: 间隔不是 (0, 2) 内的有限数值。
+    """
+    if isinstance(margin, bool) or not isinstance(margin, (int, float)):
+        raise ValueError("margin 需要是 (0, 2) 内的有限数值")
+    if not isfinite(margin) or not 0 < margin < 2:
+        raise ValueError("margin 需要是 (0, 2) 内的有限数值")
+
+
+@dataclass(frozen=True)
+class ContrastiveConfig:
+    """任务 2 的数据、运行路径、共享编码器和优化参数。
+
+    Attributes:
+        data_dir (Path): Omniglot 数据目录。
+        run_dir (Path): 保存检查点、训练日志与评测归档的目录。
+        seed (int): 模型初始化、训练配对和验证查询采样的基础种子。
+        device (str): 训练和评估所用的设备，auto 表示自动选择。
+        threads (int): PyTorch CPU 算子的线程数。
+        architecture (str): 决定输入边长的 CNN 布局。
+        embedding_dim (int): L2 归一化前的嵌入宽度。
+        margin (float): 异类图像对在欧氏距离下的惩罚阈值。
+        training (TrainingConfig): 正负配对、仿射副本与 SGD 预算。
+        amp (bool): 是否执行 CUDA FP16 混合精度训练。
+    """
+
+    data_dir: Path
+    run_dir: Path
+    seed: int
+    device: str
+    threads: int
+    training: TrainingConfig
+    architecture: str = "spatial28"
+    embedding_dim: int = 128
+    margin: float = 1.0
+    amp: bool = False
+
+    @property
+    def image_size(self) -> int:
+        """返回当前卷积布局对应的输入边长。
+
+        Returns:
+            int: 正方形输入图像的边长，单位为像素。
+        """
+        size = ARCHITECTURE_IMAGE_SIZES[self.architecture]
+        return size
+
+    def snapshot(self) -> dict:
+        """将完整配置转换为可写入 JSON 的实验记录。
+
+        Returns:
+            dict: 保留训练配置、将路径转换为字符串的运行记录。
+        """
+        values = asdict(self)
+        values["data_dir"] = str(self.data_dir)
+        values["run_dir"] = str(self.run_dir)
+        return values
+
+
+def load_contrastive_config(path: Path, project_root: Path) -> ContrastiveConfig:
+    """读取任务 2 的 TOML，校验设置并解析相对于项目的路径。
+
+    Args:
+        path (Path): 任务 2 配置文件。
+        project_root (Path): 配置中相对数据路径和运行路径的基准目录。
+
+    Returns:
+        ContrastiveConfig: 可用于启动实验的完整配置。
+    """
+    path = resolve_config_path(path, project_root)
+    with path.open("rb") as stream:
+        settings = tomllib.load(stream)
+    training = TrainingConfig(**settings.pop("training", {}))
+    training.validate()
+    for field_name in ("data_dir", "run_dir"):
+        settings[field_name] = (project_root / settings[field_name]).resolve()
+    config = ContrastiveConfig(training=training, **settings)
+    if config.architecture not in {"spatial28", "paper105"}:
+        raise ValueError("任务 2 的 architecture 需要是 spatial28 或 paper105")
+    if config.device not in {"auto", "cpu", "mps", "cuda"}:
+        raise ValueError("device 需要是 auto、cpu、mps 或 cuda")
+    if config.seed < 0 or config.threads < 1:
+        raise ValueError("随机种子需要为非负值，CPU 线程数需要大于 0")
+    if type(config.embedding_dim) is not int or config.embedding_dim < 2:
+        raise ValueError("embedding_dim 需要是至少为 2 的整数")
+    if not isinstance(config.amp, bool):
+        raise ValueError("amp 需要是 true 或 false")
+    validate_margin(config.margin)
+    return config

@@ -1,0 +1,105 @@
+"""使用本地 Omniglot 图像验证数据划分、样本配对和评测协议。"""
+
+from collections import Counter
+from pathlib import Path
+import unittest
+
+import torch
+
+from omniglot_learning.common.data import TEST_ALPHABETS, build_episodes, load_data
+from omniglot_learning.common.pairs import PairDataset
+
+
+ROOT = Path(__file__).resolve().parents[1] / "data"
+
+
+@unittest.skipUnless((ROOT / "omniglot-py" / "images_background").exists(), "本地 Omniglot 未解压")
+class OmniglotProtocolTests(unittest.TestCase):
+    """检查课程划分、增强复现性和 Lake 固定测试清单。"""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        """加载一次真实图像及三个划分，由本测试类的用例共享。"""
+        cls.corpus, cls.train, cls.validation, cls.test = load_data(ROOT)
+
+    def test_partitions_and_preprocessing(self) -> None:
+        """验证三份划分互不重叠，图像数量、形状和像素范围符合约定。"""
+        splits = (self.train, self.validation, self.test)
+        observed_counts = []
+        observed_alphabets = set()
+        observed_indices = set()
+        for split in splits:
+            self.assertFalse(observed_alphabets.intersection(split.alphabets))
+            observed_alphabets.update(split.alphabets)
+            image_count = 0
+            for alphabet in split.alphabets.values():
+                for character in alphabet.values():
+                    for image_index in character.values():
+                        self.assertNotIn(image_index, observed_indices)
+                        observed_indices.add(image_index)
+                        image_count += 1
+            observed_counts.append((len(split.alphabets), image_count))
+
+        self.assertEqual(observed_counts, [(30, 11568), (10, 1108), (10, 1528)])
+        self.assertEqual(set(self.test.alphabets), set(TEST_ALPHABETS))
+        self.assertEqual(self.corpus.images.shape, (14204, 1, 28, 28))
+        self.assertEqual(self.corpus.images.dtype, torch.float32)
+        self.assertGreaterEqual(self.corpus.images.min().item(), 0.0)
+        self.assertLessEqual(self.corpus.images.max().item(), 1.0)
+
+    def test_balanced_pairs_and_affine_reproducibility(self) -> None:
+        """检查正负配对与字母表的均衡性，以及重复读取增强副本时的确定性。"""
+        pairs = PairDataset(self.corpus, self.train, count=120, seed=42, affine_copies=1)
+        self.assertEqual(len(pairs), 240)
+        counts = Counter()
+        for pair in pairs.pair_records:
+            image_1 = Path(self.corpus.relative_paths[pair.image_index_1])
+            image_2 = Path(self.corpus.relative_paths[pair.image_index_2])
+            self.assertEqual(image_1.parts[1], image_2.parts[1])
+            self.assertNotEqual(image_1, image_2)
+            self.assertEqual(image_1.parent == image_2.parent, bool(pair.label))
+            counts[image_1.parts[1], pair.label] += 1
+        self.assertEqual(len(counts), 60)
+        self.assertEqual(set(counts.values()), {2})
+        first_copy = pairs[120]
+        same_copy = pairs[120]
+        for actual, expected in zip(first_copy, same_copy, strict=True):
+            self.assertTrue(torch.equal(actual, expected))
+        self.assertEqual(pairs.labels.sum().item(), 120.0)
+
+    def test_official_task_matches_query_to_candidate(self) -> None:
+        """核对官方查询的正确候选与书写编号，并确保测试清单独立于随机种子。"""
+        test_episodes = build_episodes(self.test, rounds=20, seed=17)
+        self.assertEqual(test_episodes, build_episodes(self.test, rounds=20, seed=99))
+        self.assertEqual(test_episodes[0].run, "run01")
+        self.assertEqual(test_episodes[0].query_drawer, 8)
+        self.assertEqual(test_episodes[0].support_drawer, 5)
+        self.assertEqual(test_episodes[0].target_indices[0], 7)
+        test_drawers = {}
+        for episode in test_episodes:
+            used_drawers = test_drawers.setdefault(episode.alphabet, set())
+            self.assertNotIn(episode.query_drawer, used_drawers)
+            self.assertNotIn(episode.support_drawer, used_drawers)
+            used_drawers.update((episode.query_drawer, episode.support_drawer))
+            self.assertEqual(len(episode.query_indices), 20)
+            self.assertEqual(len(episode.support_indices), 20)
+            for class_name, target in zip(episode.class_names, episode.target_indices, strict=True):
+                self.assertEqual(class_name, episode.support_class_names[target])
+        self.assertEqual(set(test_drawers), set(TEST_ALPHABETS))
+        self.assertEqual({len(drawers) for drawers in test_drawers.values()}, {4})
+
+    def test_validation_trials_cover_each_validation_alphabet(self) -> None:
+        """验证固定种子的 16 组验证任务覆盖全部验证字母表。"""
+        episodes = build_episodes(self.validation, rounds=16, seed=42)
+        self.assertEqual(episodes, build_episodes(self.validation, rounds=16, seed=42))
+        self.assertEqual(len(episodes), 16)
+        self.assertEqual({episode.alphabet for episode in episodes}, set(self.validation.alphabets))
+        for episode in episodes:
+            self.assertEqual(len(episode.class_names), 20)
+            self.assertEqual(episode.class_names, episode.support_class_names)
+            self.assertEqual(episode.target_indices, tuple(range(20)))
+            self.assertNotEqual(episode.query_drawer, episode.support_drawer)
+
+
+if __name__ == "__main__":
+    unittest.main()

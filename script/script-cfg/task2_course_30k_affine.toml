@@ -1,0 +1,26 @@
+# 任务 2 的仿射对照。每个基础对保留原样，再添加两份固定仿射副本。
+# 每轮共 30,000 × (1 + 2) = 90,000 个有效图像对。
+data_dir = "data"
+run_dir = "runs/task2_course_30k-affine"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "spatial28"
+embedding_dim = 128
+margin = 1.0
+
+[training]
+train_pairs = 30000
+validation_pairs = 10000
+test_pairs = 10000
+affine_copies = 2
+batch_size = 128
+max_epochs = 200
+patience = 20
+learning_rate = 0.01
+learning_rate_decay = 0.99
+initial_momentum = 0.5
+maximum_momentum = 0.9
+momentum_ramp_epochs = 20
+weight_decay = 0.0001
+num_workers = 0

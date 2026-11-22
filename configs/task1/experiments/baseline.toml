@@ -1,0 +1,25 @@
+# 初版 28×28 基线，对应已有的第 58 轮早停运行。
+data_dir = "data"
+run_dir = "runs/task1"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "valid28"
+
+[training]
+# 论文的三个原始样本预算为 30k、90k、150k，增强设置可用 affine_copies = 8。
+train_pairs = 30000
+validation_pairs = 10000
+test_pairs = 10000
+affine_copies = 0
+batch_size = 128
+max_epochs = 200
+patience = 20
+# 原论文没有披露最佳逐层参数。复现采用下列统一值。
+learning_rate = 0.01
+learning_rate_decay = 0.99
+initial_momentum = 0.5
+maximum_momentum = 0.9
+momentum_ramp_epochs = 20
+weight_decay = 0.0001
+num_workers = 0

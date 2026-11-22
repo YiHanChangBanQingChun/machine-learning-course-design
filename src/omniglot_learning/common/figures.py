@@ -1,0 +1,200 @@
+"""与任务 1 一致的论文制图样式与绘图工具。"""
+
+import csv
+import json
+from pathlib import Path
+
+from matplotlib.axes import Axes
+from matplotlib.figure import Figure
+from matplotlib.patches import Rectangle
+from matplotlib.ticker import MaxNLocator
+from torch import Tensor
+
+# 定义颜色常量，便于在图件中统一使用。
+BLUE = "#164868"
+RUST = "#ad4e25"
+INK = "#1d252b"
+GRID = "#dedede"
+
+FIGURE_STYLE = {
+    "font.family": "DejaVu Serif",
+    "font.size": 9.5,
+    "axes.titlesize": 10.5,
+    "axes.linewidth": 0.7,
+    "axes.labelcolor": INK,
+    "axes.edgecolor": INK,
+    "text.color": INK,
+    "svg.fonttype": "none",
+}
+
+
+def save_figure(figure: Figure, output_dir: Path, name: str) -> None:
+    """将图件导出为白底 SVG 和 300 dpi PNG。
+
+    Args:
+        figure (Figure): 待导出的 Matplotlib 图件。
+        output_dir (Path): 已创建的图件输出目录。
+        name (str): 不含扩展名的输出文件名。
+    """
+    figure.savefig(output_dir / f"{name}.svg", facecolor="white")
+    figure.savefig(output_dir / f"{name}.png", dpi=300, facecolor="white")
+
+
+def draw_glyph(axis: Axes, pixels: Tensor) -> None:
+    """在已有坐标轴上绘制白底黑字的字符图像。
+
+    Args:
+        axis (Axes): 接收图像及边框的 Matplotlib 坐标轴。
+        pixels (Tensor): 形状为 (1, H, W) 的灰度张量，亮像素表示笔画。
+    """
+    image = pixels.detach().cpu().squeeze().numpy()
+    axis.imshow(image, cmap="gray_r", vmin=0.0, vmax=1.0, interpolation="nearest")
+    axis.set_xticks([])
+    axis.set_yticks([])
+    for spine in axis.spines.values():
+        spine.set_color(GRID)
+        spine.set_linewidth(0.6)
+
+
+def diagram_node(
+    axis: Axes, x: float, y: float, width: float, height: float, label: str,
+    fill: str = "#edf4f8", font_size: float = 8.1,
+) -> None:
+    """在结构图上绘制一个矩形节点及其居中标签。
+
+    Args:
+        axis (Axes): 结构图的 Matplotlib 坐标轴。
+        x (float): 节点左下角的横坐标。
+        y (float): 节点左下角的纵坐标。
+        width (float): 节点宽度，以坐标轴的数据单位表示。
+        height (float): 节点高度，以坐标轴的数据单位表示。
+        label (str): 显示在节点内的标签，允许多行。
+        fill (str): Matplotlib 支持的填充颜色。
+        font_size (float): 标签字号，单位为磅。
+    """
+    node = Rectangle(
+        (x, y), width, height, facecolor=fill, edgecolor=BLUE, linewidth=0.75,
+    )
+    axis.add_patch(node)
+    axis.text(
+        x + width / 2, y + height / 2, label,
+        ha="center", va="center", fontsize=font_size, color=INK, linespacing=1.45,
+    )
+
+
+def diagram_arrow(axis: Axes, start: tuple[float, float], end: tuple[float, float]) -> None:
+    """在结构图上用箭头连接两个指定位置。
+
+    Args:
+        axis (Axes): 结构图的 Matplotlib 坐标轴。
+        start (tuple[float, float]): 箭头起点的数据坐标。
+        end (tuple[float, float]): 箭头终点的数据坐标。
+    """
+    axis.annotate(
+        "", xy=end, xytext=start,
+        arrowprops={"arrowstyle": "->", "color": INK, "lw": 0.8, "shrinkA": 0, "shrinkB": 0},
+    )
+
+
+def read_json(path: Path) -> dict:
+    """读取已保存的运行记录。"""
+    with path.open(encoding="utf-8") as stream:
+        return json.load(stream)
+
+
+def read_history(run_dir: Path) -> list[dict[str, str]]:
+    """读取逐轮日志，确保至少有一轮实际训练记录。"""
+    with (run_dir / "history.csv").open(encoding="utf-8", newline="") as stream:
+        history = list(csv.DictReader(stream))
+    if not history:
+        raise ValueError(f"找不到完整训练轮次：{run_dir}")
+    return history
+
+
+def finish_axis(axis: Axes) -> None:
+    """使用与任务 1 一致的横向细网格和轴线。"""
+    axis.grid(axis="y", color=GRID, linewidth=0.6)
+    axis.set_axisbelow(True)
+    axis.spines[["top", "right"]].set_visible(False)
+
+
+def plot_epoch_series(
+    axis: Axes, history: list[dict[str, str]], series: list[tuple[str, str]], scale: float = 1.0,
+) -> None:
+    """按顺序绘制一或两条逐轮曲线，用颜色和线型共同区分。"""
+    epochs = [int(row["epoch"]) for row in history]
+    for (column, label), color, line_style in zip(series, (BLUE, RUST), ("-", "--")):
+        values = [float(row[column]) * scale for row in history]
+        axis.plot(epochs, values, color=color, linestyle=line_style, label=label, marker=".")
+    axis.xaxis.set_major_locator(MaxNLocator(integer=True))
+    if len(epochs) == 1:
+        axis.set_xticks(epochs)
+    finish_axis(axis)
+
+
+def plot_learning_curves(
+    output_dir: Path,
+    history: list[dict[str, str]],
+    validation: dict,
+    loss_label: str,
+    losses: list[tuple[str, str]],
+    accuracies: list[tuple[str, str]],
+    best_color: str = BLUE,
+    best_label: str = "",
+) -> None:
+    """分上下两栏展示损失和准确率，并用实际选模记录标出验证最优点。"""
+    figure = Figure(figsize=(7.2, 4.9), layout="constrained")
+    loss_axis, accuracy_axis = figure.subplots(2, 1, sharex=True)
+    plot_epoch_series(loss_axis, history, losses)
+    plot_epoch_series(accuracy_axis, history, accuracies, scale=100)
+    best_epoch = validation["best_epoch"]
+    best_accuracy = validation["accuracy"] if "accuracy" in validation else validation["one_shot_accuracy"]
+    accuracy_axis.scatter(
+        best_epoch, 100 * best_accuracy, s=35, color=best_color,
+        edgecolors="white", linewidths=0.7, zorder=5,
+        label=f"Selected epoch ({best_epoch}){best_label}",
+    )
+    loss_axis.set_title("(a) Loss", loc="left")
+    loss_axis.set_ylabel(loss_label)
+    accuracy_axis.set_title("(b) Accuracy", loc="left")
+    accuracy_axis.set_xlabel("Epoch")
+    accuracy_axis.set_ylabel("Accuracy (%)")
+    for axis in (loss_axis, accuracy_axis):
+        axis.legend(frameon=False)
+    save_figure(figure, output_dir, "training_curves")
+
+
+def encoder_canvas(architecture: str, projection: str, heading: str) -> tuple[Figure, Axes]:
+    """绘制公共卷积结构上栏，预留任务专属的数据流区域。"""
+    layouts = {
+        "spatial28": (
+            "Image\n1 × 28 × 28",
+            "Conv 5 × 5\n64 × 28 × 28\nPool\n64 × 14 × 14",
+            "Conv 3 × 3\n128 × 14 × 14\nPool\n128 × 7 × 7",
+            "Conv 3 × 3\n128 × 7 × 7\nPool\n128 × 3 × 3",
+            "Conv 3 × 3\n256 × 3 × 3",
+        ),
+        "paper105": (
+            "Image\n1 × 105 × 105",
+            "Conv 10 × 10\n64 × 96 × 96\nPool\n64 × 48 × 48",
+            "Conv 7 × 7\n128 × 42 × 42\nPool\n128 × 21 × 21",
+            "Conv 4 × 4\n128 × 18 × 18\nPool\n128 × 9 × 9",
+            "Conv 4 × 4\n256 × 6 × 6",
+        ),
+    }
+    stages = (*layouts[architecture], projection)
+    padding = "padding (2, 1, 1, 1)" if architecture == "spatial28" else "no padding"
+    figure = Figure(figsize=(7.7, 4.65))
+    axis = figure.add_axes([0.025, 0.04, 0.95, 0.92])
+    axis.set_xlim(0, 100)
+    axis.set_ylim(0, 70)
+    axis.set_axis_off()
+    axis.text(0.5, 67, heading, fontsize=11, fontweight="bold")
+    for index, stage in enumerate(stages):
+        x = 0.5 + 16.8 * index
+        diagram_node(axis, x, 50.5, 15, 13, stage)
+        if index < len(stages) - 1:
+            diagram_arrow(axis, (x + 15, 57), (x + 16.8, 57))
+    axis.text(0.5, 46.5, f"Conv: ReLU, stride 1, {padding}. Pool: 2 × 2, stride 2, floor.", fontsize=9)
+    return figure, axis
+

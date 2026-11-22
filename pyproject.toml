@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "omniglot-one-shot"
+version = "0.1.0"
+description = "Omniglot experiments in Siamese verification, metric learning, and classification"
+requires-python = ">=3.11"
+dependencies = [
+    "torch>=2.2,<3",
+    "numpy>=1.26,<3",
+    "Pillow>=10,<15",
+    "matplotlib>=3.8,<4",
+]
+
+[project.scripts]
+omniglot-learning = "omniglot_learning.task1.cli:main"
+omniglot-contrastive = "omniglot_learning.task2.cli:main"
+omniglot-triplet = "omniglot_learning.task3.cli:main"
+omniglot-classifier = "omniglot_learning.task4.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"omniglot_learning.common" = ["lake_test_episodes.json"]

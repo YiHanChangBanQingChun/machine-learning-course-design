@@ -1,0 +1,3 @@
+# 训练图的横、纵坐标各自随机偏移 -1、0 或 +1 像素。
+[augmentation]
+max_translation_pixels = 1

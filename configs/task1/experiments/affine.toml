@@ -1,0 +1,13 @@
+# Koch §4.2 的 30k 仿射配置，每个原始训练对追加八个独立副本。
+data_dir = "data"
+run_dir = "runs/task1_affine"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "spatial28"
+
+[training]
+train_pairs = 30000
+affine_copies = 8
+max_epochs = 200
+patience = 20
