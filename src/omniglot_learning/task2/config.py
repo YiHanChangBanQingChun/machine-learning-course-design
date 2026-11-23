@@ -39,6 +39,7 @@ class ContrastiveConfig:
         margin (float): 异类图像对在欧氏距离下的惩罚阈值。
         training (TrainingConfig): 正负配对、仿射副本与 SGD 预算。
         amp (bool): 是否执行 CUDA FP16 混合精度训练。
+        train_cross_drawer_negatives (bool): 是否只在训练时要求负对跨书写编号。
     """
 
     data_dir: Path
@@ -51,6 +52,7 @@ class ContrastiveConfig:
     embedding_dim: int = 128
     margin: float = 1.0
     amp: bool = False
+    train_cross_drawer_negatives: bool = False
 
     @property
     def image_size(self) -> int:
@@ -102,5 +104,7 @@ def load_contrastive_config(path: Path, project_root: Path) -> ContrastiveConfig
         raise ValueError("embedding_dim 需要是至少为 2 的整数")
     if not isinstance(config.amp, bool):
         raise ValueError("amp 需要是 true 或 false")
+    if not isinstance(config.train_cross_drawer_negatives, bool):
+        raise ValueError("train_cross_drawer_negatives 需要是 true 或 false")
     validate_margin(config.margin)
     return config

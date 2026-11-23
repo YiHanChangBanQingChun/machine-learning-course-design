@@ -149,6 +149,9 @@ def checkpoint_signature(config: ContrastiveConfig, description: dict) -> dict:
         "amp": config.amp,
         "training": asdict(config.training),
     }
+    # 旧检查点的签名保持一致，新采样模式必须使用同模式的检查点。
+    if config.train_cross_drawer_negatives:
+        signature["train_cross_drawer_negatives"] = True
     if config.training.affine_copies:
         signature["affine_geometry"] = "native_105_translation"
     return signature
@@ -217,6 +220,7 @@ class ContrastiveExperiment:
         result["amp"] = config.amp
         result["run_dir"] = str(config.run_dir)
         result["train_pairs"] = config.training.train_pairs
+        result["train_cross_drawer_negatives"] = config.train_cross_drawer_negatives
         result["affine_copies"] = config.training.affine_copies
         result["effective_train_pairs"] = config.training.train_pairs * (1 + config.training.affine_copies)
         validation_episodes = build_episodes(validation, 16, config.seed + 2)
@@ -315,7 +319,10 @@ class ContrastiveExperiment:
             return
 
         # 配对记录和验证轮次在各轮固定，训练加载器按轮次重新打乱访问顺序。
-        train_pairs = PairDataset(corpus, train, settings.train_pairs, config.seed, settings.affine_copies)
+        train_pairs = PairDataset(
+            corpus, train, settings.train_pairs, config.seed, settings.affine_copies,
+            cross_drawer_negatives=config.train_cross_drawer_negatives,
+        )
         validation_pairs = PairDataset(corpus, validation, settings.validation_pairs, config.seed + 1)
         validation_episodes = build_episodes(validation, 16, config.seed + 2)
         print(

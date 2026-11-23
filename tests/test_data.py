@@ -67,6 +67,30 @@ class OmniglotProtocolTests(unittest.TestCase):
             self.assertTrue(torch.equal(actual, expected))
         self.assertEqual(pairs.labels.sum().item(), 120.0)
 
+    def test_cross_drawer_training_replaces_only_matching_negative_drawers(self) -> None:
+        """只替换同编号负对的第二张图，保持其它图像和成对标签的顺序。"""
+        base = PairDataset(self.corpus, self.train, count=600, seed=42)
+        changed = PairDataset(self.corpus, self.train, count=600, seed=42, cross_drawer_negatives=True)
+        replacements = 0
+        for original, candidate in zip(base.pair_records, changed.pair_records, strict=True):
+            self.assertEqual(original.label, candidate.label)
+            self.assertEqual(original.image_index_1, candidate.image_index_1)
+            first = Path(self.corpus.relative_paths[original.image_index_1])
+            second = Path(self.corpus.relative_paths[original.image_index_2])
+            candidate_second = Path(self.corpus.relative_paths[candidate.image_index_2])
+            first_drawer = first.stem.rsplit("_", 1)[1]
+            second_drawer = second.stem.rsplit("_", 1)[1]
+            candidate_drawer = candidate_second.stem.rsplit("_", 1)[1]
+            if original.label == 0 and first_drawer == second_drawer:
+                self.assertEqual(second.parent, candidate_second.parent)
+                self.assertNotEqual(first_drawer, candidate_drawer)
+                replacements += 1
+            else:
+                self.assertEqual(original, candidate)
+        self.assertGreater(replacements, 0)
+        with self.assertRaisesRegex(ValueError, "只能用于训练集"):
+            PairDataset(self.corpus, self.validation, count=600, seed=43, cross_drawer_negatives=True)
+
     def test_official_task_matches_query_to_candidate(self) -> None:
         """核对官方查询的正确候选与书写编号，并确保测试清单独立于随机种子。"""
         test_episodes = build_episodes(self.test, rounds=20, seed=17)

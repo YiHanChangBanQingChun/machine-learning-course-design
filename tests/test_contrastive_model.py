@@ -1,16 +1,33 @@
 """检查对比损失的梯度、度量分支及最近邻判定。"""
 
+from dataclasses import replace
+from pathlib import Path
 import unittest
 
 import torch
 
 from omniglot_learning.common.data import Corpus, Episode
 from omniglot_learning.common.nearest_neighbor import evaluate_nearest_neighbors
+from omniglot_learning.task2.config import load_contrastive_config
+from omniglot_learning.task2.experiment import checkpoint_signature
 from omniglot_learning.task2.model import ContrastiveSiamese, contrastive_loss
 
 
 class ContrastiveModelTests(unittest.TestCase):
     """检查任务 2 使用的输入布局、配对距离和损失公式。"""
+
+    def test_sampling_flag_changes_only_new_checkpoint_signature(self) -> None:
+        """旧模式沿用已归档签名，跨编号模式单独标记以阻止误续训。"""
+        root = Path(__file__).resolve().parents[1]
+        base = load_contrastive_config(root / "configs/task2/course.toml", root)
+        self.assertFalse(base.train_cross_drawer_negatives)
+        variant = replace(base, train_cross_drawer_negatives=True)
+        data = {"sha256": "test-data"}
+        base_signature = checkpoint_signature(base, data)
+        self.assertNotIn("train_cross_drawer_negatives", base_signature)
+        expected = base_signature.copy()
+        expected["train_cross_drawer_negatives"] = True
+        self.assertEqual(checkpoint_signature(variant, data), expected)
 
     def test_contrastive_loss_gradients(self) -> None:
         """同类对靠近、间隔内异类对远离，间隔外异类对无梯度。"""

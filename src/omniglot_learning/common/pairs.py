@@ -25,23 +25,32 @@ class PairRecord:
     label: int
 
 
-def _sample_pairs(split: Split, count: int, seed: int) -> list[PairRecord]:
+def _sample_pairs(
+    split: Split, count: int, seed: int, *, cross_drawer_negatives: bool = False,
+) -> list[PairRecord]:
     """在一个划分内按字母表均衡采样正对和负对。
 
     Args:
         split (Split): 提供图像索引的训练、验证或测试划分。
         count (int): 基础图像对数，须为大于或等于 2 的偶数。
         seed (int): 字母表排序、图像采样和结果打乱使用的随机种子。
+        cross_drawer_negatives (bool): 训练负对的两张图是否必须跨书写编号。
 
     Returns:
         list[PairRecord]: 已打乱且正负各半的配对记录，允许不同记录选中同一对图像。
 
     Raises:
-        ValueError: 配对数量不足两个或为奇数。
+        ValueError: 配对数量不足两个或为奇数，或在训练集之外请求跨编号负对。
     """
     if count < 2 or count % 2 != 0:
         raise ValueError("图像对数必须为正偶数")
+    if cross_drawer_negatives and split.name != "train":
+        raise ValueError("跨书写编号负对只能用于训练集")
     rng = random.Random(seed)
+    replacement_rng = None
+    if cross_drawer_negatives:
+        # 另一条随机流专用于换图，原采样流中的字符、正对和打乱顺序保持一致。
+        replacement_rng = random.Random(f"cross_drawer_negatives:{seed}")
     alphabet_names = sorted(split.alphabets)
     class_names_by_alphabet = {}
     for alphabet, characters in split.alphabets.items():
@@ -65,6 +74,9 @@ def _sample_pairs(split: Split, count: int, seed: int) -> list[PairRecord]:
                 class_name_1, class_name_2 = rng.sample(class_names, 2)
                 drawer_1 = rng.choice(drawers)
                 drawer_2 = rng.choice(drawers)
+                if replacement_rng is not None and drawer_1 == drawer_2:
+                    alternative_drawers = [drawer for drawer in drawers if drawer != drawer_1]
+                    drawer_2 = replacement_rng.choice(alternative_drawers)
                 image_index_1 = draw_indices[class_name_1][drawer_1]
                 image_index_2 = draw_indices[class_name_2][drawer_2]
             pair_record = PairRecord(image_index_1, image_index_2, label)
@@ -76,7 +88,10 @@ def _sample_pairs(split: Split, count: int, seed: int) -> list[PairRecord]:
 class PairDataset(Dataset):
     """提供固定的同类和异类图像对，并按索引生成可复现的仿射副本。"""
 
-    def __init__(self, corpus: Corpus, split: Split, count: int, seed: int, affine_copies: int = 0) -> None:
+    def __init__(
+        self, corpus: Corpus, split: Split, count: int, seed: int, affine_copies: int = 0,
+        *, cross_drawer_negatives: bool = False,
+    ) -> None:
         """生成原始图像对的索引，并为配置的副本保留索引。
 
         Args:
@@ -85,14 +100,15 @@ class PairDataset(Dataset):
             count (int): 基础图像对数，正例和负例各占一半。
             seed (int): 配对和数据增强的随机种子。
             affine_copies (int): 每个基础图像对附加的仿射副本数。
+            cross_drawer_negatives (bool): 训练负对的两张图是否必须跨书写编号。
 
         Raises:
-            ValueError: 配对数不合法，副本数为负数，或给训练集之外的划分配置了增强。
+            ValueError: 配对数或副本数不合法，或在训练集之外请求增强或跨编号负对。
         """
         if affine_copies < 0 or (affine_copies and split.name != "train"):
             raise ValueError("仿射副本数量不能为负，且只能增强训练图像对")
         self.corpus = corpus
-        self.pair_records = _sample_pairs(split, count, seed)
+        self.pair_records = _sample_pairs(split, count, seed, cross_drawer_negatives=cross_drawer_negatives)
         self.seed = seed
         self.affine_copies = affine_copies
         labels = []

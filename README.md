@@ -60,7 +60,9 @@ omniglot-classifier --help
 
 解压作者发布的两份数据到 `data/omniglot-py/`。该目录下应直接包含 `images_background/` 和 `images_evaluation/`，各自按字母表、字符目录存放 PNG。[背景集](https://github.com/brendenlake/omniglot/blob/master/python/images_background.zip) · [评估集](https://github.com/brendenlake/omniglot/blob/master/python/images_evaluation.zip)
 
-任务 1–3 和任务 4 的方式 1 共用 30／10／10 个训练、验证、测试字母表。各划分中每个字符分别使用 12／4／4 个书写编号。公开 PNG 的后缀用作字母表内书写编号，跨字母表的真实书写者身份无法从编号确认。验证固定使用 320 次查询。测试沿用 Lake 的 20 组公开轮次，每组 20 次查询、20 类各一张候选，共 400 次查询。[Lake 官方评估包](https://github.com/brendenlake/omniglot/blob/master/python/one-shot-classification/all_runs.zip)
+任务 1–3 和任务 4 的方式 1 沿用 Koch 等的 30／10／10 个字母表划分。讲义所说的 40 个背景字母表包括公开数据 `images_background` 的 30 个训练字母表和 `images_evaluation` 中的 10 个验证字母表。`images_evaluation` 中另有讲义列出的 10 个固定测试字母表。训练使用每字符的 01–12 号图，验证使用 13–16 号，测试的四个编号由各字母表的 Lake 轮次确定。公开 PNG 的后缀用作字母表内书写编号，跨字母表的真实书写者身份无法从编号确认。[讲义第 3 页](docs/期末任务.pdf#page=3) · [Koch 等 §4.1–4.3](docs/oneshot1.pdf#page=5)
+
+验证固定使用 320 次查询。测试沿用 Lake 的 20 组公开轮次，每组 20 次查询、20 类各一张候选，共 400 次查询。[Lake 官方评估包](https://github.com/brendenlake/omniglot/blob/master/python/one-shot-classification/all_runs.zip)
 
 ## 运行和归档
 
@@ -77,6 +79,20 @@ omniglot-classifier --help
 | `metrics.json`、`predictions.json`、`figures/` | 正式测试汇总、逐样本预测、诊断图 |
 
 训练数据和 `runs/` 由 Git 忽略。克隆后按上文下载并解压数据，目录布局见[数据说明](data/omniglot-py/README.md)。评估、出图、续训和批量对照所需的已有运行可从本地归档复制到对应的 `runs/` 路径。归档缺失时，按各节的 CLI 示例重新训练。批量脚本优先使用 `OMNIGLOT_PYTHON` 指定的解释器，其次使用已存在的 `~/miniconda3/envs/omniglot/bin/python`，否则使用 PATH 中的 `python`。项目安装后可用 `python -m unittest discover -s tests -v` 检查数据、模型与配置。
+
+### 多种子复测与配对统计
+
+在项目根目录运行批处理，按原配置补齐任务 2 的 30k／90k、任务 3 的固定随机间隔 0.2／0.5，以及任务 4 方式 1 的两档权重衰减。批处理在 Mac MPS 上依次执行训练、正式测试和制图，沿用历史 seed 42 及任务 3 的 seed 43 归档。十组新增运行和三阶段日志写入 `runs/course-seed-repeat/`。中断后可用相同命令续接已保存的检查点。
+
+```zsh
+bash script/run_course_seed_repeat.sh
+
+python script/compare_predictions.py \
+  runs/task2_course-margin-1.5_20261120-182519 \
+  runs/task2_course_90k-margin-1.5_20261121-090927
+```
+
+第二条命令读取两个已有的正式测试归档，输出两组的 Wilson 95% 区间、逐题变化、精确 McNemar p 值及按字母表交换模型的配对 p 值。[统计口径与完整结果](course-audit.md#测试不确定性与配对复测)
 
 ## 任务 1 Koch 论文复现
 
@@ -262,6 +278,38 @@ omniglot-contrastive --config script/script-cfg/task2_course_90k.toml --margin 1
 
 第二条命令可单独复跑一组。90k 无增强的间隔 1.0 和 1.5 都在验证集答对 222/320，按脚本的并列顺序选中 1.0。两组的 400 次正式测试分别为 71.00% 和 76.00%。另有原尺寸 105×105、30k、间隔 0.5 的归档，测试为 72.50%。尺寸对照同时改变输入和卷积布局。[九组网格结果](AGENTS.md#任务-2--课程版配对规模与间隔网格) · [尺寸对照](AGENTS.md#任务-2--论文尺寸版与课程版对照)
 
+固定间隔 1.5 时，90k 在 seed 42、43、44 的测试分别多答对 13、7、13 题，平均高 2.75 个百分点。逐种子的配对 p 值均大于 0.05，新增两种子的 90k 总耗时约为 30k 的 3.2–3.3 倍。[复测命令](#多种子复测与配对统计) · [统计结果](course-audit.md#测试不确定性与配对复测)
+
+### 课程版三种子间隔完整网格
+
+历史网格已有 seed 42 的九组和 seed 43、44 的四组无增强 1.5。以下命令补跑其余 14 组，依次执行训练、正式测试和制图。已完成结果保留在各自原目录，新增结果归档到 `runs/task2-margin-grid-repeat/`。中断后用同一命令继续。
+
+```zsh
+bash script/run_course_seed_repeat.sh task2-margin-grid
+```
+
+表中每格为三个种子的最佳验证准确率均值／正式测试准确率均值。每个种子内先在同一批验证题上选权重和距离，再按三个种子的等权验证均值比较间隔。
+
+| 配对方案 | 0.5 | 1.0 | 1.5 | seed 42／43／44 验证最高 | 按验证均值选择 |
+| --- | --- | --- | --- | --- | --- |
+| 30k 无增强 | 63.23%／66.50% | 65.31%／71.50% | 67.50%／72.33% | 1.5 / 1.5 / 1.5 | 1.5 |
+| 30k-affine | 64.58%／70.17% | 65.21%／71.42% | 68.65%／72.92% | 1.5 / 1.5 / 1.5 | 1.5 |
+| 90k 无增强 | 64.48%／69.50% | 67.40%／73.58% | 68.33%／75.08% | 1.0＝1.5 / 1.5 / 1.5 | 1.5 |
+
+1.5 在八个方案与种子组合中单独获得最高验证结果，在 seed 42 的 90k 组与 1.0 并列。三种方案的验证均值均以 1.5 最高，原 seed 42 的单次并列决策仍保留。1.5 比 1.0 的测试均值略高，每种方案都出现一个种子反向。结论适用于这三档间隔、这套数据划分和复测种子。[27 组结果](AGENTS.md#任务-2--三种子间隔完整网格) · [完整逐题统计](runs/task2-margin-grid-repeat/margin_grid_statistics.json)
+
+### 课程版训练负对的书写编号对照
+
+30k 无增强、间隔 1.5 的三种子对照只改变训练负对的书写编号。训练负对中的同编号记录保留两侧字符与第一张图，第二张图换取同字符的另一个编号。正对、原本跨编号的负对和样本顺序均保持一致。成对验证、成对测试及两个 one-shot 流程沿用原口径。
+
+```zsh
+bash script/run_course_seed_repeat.sh task2-cross-drawer
+```
+
+脚本依次训练、测试和制图三组跨编号运行。统计比较使用对应的历史基线。新增归档位于 `runs/task2-cross-drawer-repeat/`。运行单组时可在任务 2 命令的子命令前传 `--train-cross-drawer-negatives`，或在 TOML 的顶层设 `train_cross_drawer_negatives = true`。继续训练和定位评估目录时沿用同一选项。
+
+跨编号组在三个种子的测试分别少 10 题、多 17 题和少 1 题，平均高 0.50 个百分点。跨种子的测试收益没有复现，默认保持独立抽取编号。[归档与结果](AGENTS.md#任务-2--训练负对书写编号复测) · [配对检验](course-audit.md#任务-2-训练负对的书写编号复测)
+
 ### 输出文件
 
 | 文件 | 内容 |
@@ -347,6 +395,8 @@ omniglot-triplet --config script/script-cfg/task3_course_seed43.toml --margin 0.
 
 第二条命令可单独复跑 seed 43 与间隔 0.75。两种子的验证优胜间隔分别为 0.5 与 0.75，相应测试为 78.75% 和 79.25%。[间隔与种子结果](AGENTS.md#任务-3--间隔与种子补充对照)
 
+固定随机采样时，间隔 0.5 相比 0.2 在三个种子的最佳验证中均占优。正式测试净增 16、0、5 题，平均高 1.75 个百分点，各组配对 p 值均大于 0.05。[复测命令](#多种子复测与配对统计) · [统计结果](course-audit.md#测试不确定性与配对复测)
+
 ### 课程版困难样本挖掘
 
 任务 3 的固定训练三元组损失可降至接近零，但每次正式查询要同时面对 19 个异类，最接近查询图的异类仍可能排在正确候选前面。扩展通过 `[training]` 的 `sampling` 选择训练采样方式，三组都使用 `omniglot-triplet` 和相同的三元组损失。已有 course、paper 预设默认使用 `fixed_random`。[既有实验](AGENTS.md#任务-3--课程版间隔对照) · [研究依据](reference.md#任务-3-扩展--困难样本挖掘)
@@ -424,6 +474,8 @@ omniglot-triplet --profile course figures --architecture-only figures/task3/cour
 | 方式 1 | `--protocol one-shot`，默认 | 沿用任务 1–3 的字母表划分，训练集 964 类、11,568 张图。分类头覆盖训练类 | 提取分类头前的特征，经 L2 归一化做欧氏 1-最近邻。以固定 320 次验证查询的准确率选权重，再测固定 400 次 20-way 1-shot 查询 |
 | 方式 2 | `--protocol closed-set` | 50 个字母表的 1,623 类共享同一套类别编号。每类按书写编号 01–12／13–16／17–20 划入训练／验证／测试，共 19,476／6,492／6,492 张图 | 直接取 logits 最大的类别。在 6,492 张验证图上按准确率选权重，再对 6,492 张测试图报告端到端准确率 |
 
+方式 1 的训练、验证和测试图像库分别纳入 11,568、1,108、1,528 张，共 **14,204／32,460 张（43.76%）**。每个字符只在所属划分取规定的 12 张或 4 张，其余 **18,256 张（56.24%）** 未进入划分。方式 2 对每个字符分配全部 20 张图，覆盖 32,460 张原图。[讲义第 7 页](docs/期末任务.pdf#page=7) · [逐划分计数](course-audit.md)
+
 方式 1 的测试类别由每轮的候选图提供，其准确率可与任务 1–3 做同清单对照。方式 2 的训练和测试共享类别，测试衡量对这些类别的新书写样本的分类能力。
 
 ### 核查、训练和测试
@@ -463,7 +515,9 @@ bash script/run_task4_course_weight_decay.sh
 omniglot-classifier --config script/script-cfg/task4_course_wd_5e-4.toml --protocol closed-set train
 ```
 
-第二条命令可单独复跑方式 2。两种方式都按各自的验证准确率选中 `5e-4`。方式 1 的 20-way 测试为 71.25%（285/400），方式 2 的闭集测试为 71.03%（4,611/6,492）。后一组用作 ViT 对照的 CNN 基线。[权重衰减结果](AGENTS.md#任务-4--权重衰减补充对照)
+第二条命令可单独复跑方式 2。原始 seed 42 中，两种方式都按各自的验证准确率选中 `5e-4`。方式 1 的 20-way 测试为 71.25%（285/400），方式 2 的闭集测试为 71.03%（4,611/6,492）。后一组用作 ViT 对照的 CNN 基线。[权重衰减结果](AGENTS.md#任务-4--权重衰减补充对照)
+
+方式 1 补齐三个种子后，5e-4 在测试分别净增 7、4、4 题，平均高 1.25 个百分点。seed 43 的验证方向反转，各组配对检验均未达到 5% 阈值。方式 2 的 5e-4 选择仍依据闭集验证。[复测命令](#多种子复测与配对统计) · [统计结果](course-audit.md#测试不确定性与配对复测)
 
 ### 输出文件
 

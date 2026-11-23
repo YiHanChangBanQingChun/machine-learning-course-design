@@ -27,6 +27,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--project-root", type=Path, default=Path.cwd(), help="数据和运行目录的相对路径基准")
     parser.add_argument("--run-dir", type=Path, help="指定已有实验目录，省略时选择同一配置的最新运行")
     parser.add_argument("--margin", type=float, help="覆盖配置中的对比损失间隔 m，范围为 (0, 2)")
+    parser.add_argument(
+        "--train-cross-drawer-negatives", action="store_true",
+        help="只在训练时要求负对跨书写编号，使用独立的 -cross-drawer 运行目录",
+    )
     parser.add_argument("--amp", action="store_true", help="CUDA FP16 混合精度训练，使用独立的 -amp 运行目录")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("inspect", help="检查数据划分和实验参数")
@@ -61,6 +65,8 @@ def main(argv: list[str] | None = None) -> None:
         if arguments.margin is not None:
             validate_margin(arguments.margin)
             config = replace(config, margin=arguments.margin)
+        if arguments.train_cross_drawer_negatives:
+            config = replace(config, train_cross_drawer_negatives=True)
         if arguments.amp:
             config = replace(config, amp=True)
         if config.amp and arguments.command == "train" and select_device(config.device).type != "cuda":
@@ -83,6 +89,8 @@ def main(argv: list[str] | None = None) -> None:
     run_directory = config.run_dir
     if arguments.margin is not None:
         run_directory = run_directory.with_name(f"{run_directory.name}-margin-{config.margin!r}")
+    if config.train_cross_drawer_negatives:
+        run_directory = run_directory.with_name(f"{run_directory.name}-cross-drawer")
     if config.amp:
         run_directory = run_directory.with_name(f"{run_directory.name}-amp")
     if arguments.run_dir is not None:
