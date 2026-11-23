@@ -1,0 +1,22 @@
+# 任务 4 方式 2 报告配置。1,623 类闭集，权重衰减 5e-4。
+# 固定 seed 42，使用原课程版训练设置。路径相对于项目根目录。
+data_dir = "data"
+run_dir = "runs/task4/report"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "spatial28"
+embedding_dim = 128
+protocol = "closed-set"
+
+[training]
+batch_size = 128
+max_epochs = 200
+patience = 20
+learning_rate = 0.05
+learning_rate_decay = 0.99
+initial_momentum = 0.5
+maximum_momentum = 0.9
+momentum_ramp_epochs = 20
+weight_decay = 0.0005
+num_workers = 0

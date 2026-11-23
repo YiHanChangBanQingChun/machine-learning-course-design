@@ -1,0 +1,26 @@
+# 任务 2 报告主对照。90k 无增强、原负对采样及间隔 1.5。
+# 固定 seed 42，使用原课程版训练设置。路径相对于项目根目录。
+data_dir = "data"
+run_dir = "runs/task2_report"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "spatial28"
+embedding_dim = 128
+margin = 1.5
+
+[training]
+train_pairs = 90000
+validation_pairs = 10000
+test_pairs = 10000
+affine_copies = 0
+batch_size = 128
+max_epochs = 200
+patience = 20
+learning_rate = 0.01
+learning_rate_decay = 0.99
+initial_momentum = 0.5
+maximum_momentum = 0.9
+momentum_ramp_epochs = 20
+weight_decay = 0.0001
+num_workers = 0

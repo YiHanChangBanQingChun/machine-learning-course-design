@@ -94,6 +94,26 @@ python script/compare_predictions.py \
 
 第二条命令读取两个已有的正式测试归档，输出两组的 Wilson 95% 区间、逐题变化、精确 McNemar p 值及按字母表交换模型的配对 p 值。[统计口径与完整结果](course-audit.md#测试不确定性与配对复测)
 
+### 课程报告采用的配置
+
+以下四个显式预设用于复现报告主表，历史 course 入口仍用于基线和消融。表内归档是报告引用的 seed 42 运行。选择依据见实验记录。用相同 TOML 可继续执行 evaluate 和 figures，复跑会生成独立目录。[采用依据与任务 5 配对比较](AGENTS.md#课程报告采用的配置)
+
+| 主表项 | 采用设置 | 复跑配置 | seed 42 最佳验证 | seed 42 正式测试 | 代表运行 |
+| --- | --- | --- | --- | --- | --- |
+| 任务 2 | 90k 无增强，原负对采样，间隔 1.5 | [TOML](configs/task2/report.toml) | 69.38%（222/320） | 76.00%（304/400） | [归档](runs/task2_course_90k-margin-1.5_20261121-090927/metrics.json) |
+| 任务 3 | 逐轮重采样 B，30k 无增强，间隔 0.5 | [TOML](configs/task3/report.toml) | 85.00%（272/320） | 86.50%（346/400） | [归档](runs/task3_course_seed42_epoch_random-margin-0.5_20261122-215107/metrics.json) |
+| 任务 4 方式 1 | 欧氏最近邻，权重衰减 5e-4 | [TOML](configs/task4/report_one_shot.toml) | 76.56%（245/320） | 71.25%（285/400） | [归档](runs/task4/course-wd-5e-4/one-shot_20261121-133119/metrics.json) |
+| 任务 4 方式 2 | 闭集直接分类，权重衰减 5e-4 | [TOML](configs/task4/report_closed_set.toml) | 71.95%（4,671/6,492） | 71.03%（4,611/6,492） | [归档](runs/task4/course-wd-5e-4/closed-set_20261121-133337/metrics.json) |
+
+```zsh
+omniglot-contrastive --config configs/task2/report.toml train
+omniglot-triplet --config configs/task3/report.toml train
+omniglot-classifier --config configs/task4/report_one_shot.toml train
+omniglot-classifier --config configs/task4/report_closed_set.toml train
+```
+
+任务 5 的 20-way 比较使用任务 3 的 B 组。seed 42 同一套 400 题中，B 为 346/400，任务 2 为 304/400，McNemar p=1.97×10⁻⁶。方式 2 在独立的闭集表中报告。
+
 ## 任务 1 Koch 论文复现
 
 ### 选择运行入口
@@ -517,7 +537,17 @@ omniglot-classifier --config script/script-cfg/task4_course_wd_5e-4.toml --proto
 
 第二条命令可单独复跑方式 2。原始 seed 42 中，两种方式都按各自的验证准确率选中 `5e-4`。方式 1 的 20-way 测试为 71.25%（285/400），方式 2 的闭集测试为 71.03%（4,611/6,492）。后一组用作 ViT 对照的 CNN 基线。[权重衰减结果](AGENTS.md#任务-4--权重衰减补充对照)
 
-方式 1 补齐三个种子后，5e-4 在测试分别净增 7、4、4 题，平均高 1.25 个百分点。seed 43 的验证方向反转，各组配对检验均未达到 5% 阈值。方式 2 的 5e-4 选择仍依据闭集验证。[复测命令](#多种子复测与配对统计) · [统计结果](course-audit.md#测试不确定性与配对复测)
+方式 1 补齐三个种子后，5e-4 在测试分别净增 7、4、4 题，平均高 1.25 个百分点。seed 43 的验证方向反转，各组配对检验均未达到 5% 阈值。方式 2 的三种子结果见下节。[复测命令](#多种子复测与配对统计) · [统计结果](course-audit.md#测试不确定性与配对复测)
+
+### 方式 2 的闭集三种子复测
+
+同一闭集划分上保留 seed 42 的两档权重衰减结果，补跑 seed 43、44 每个种子的两档配置。批处理依次执行训练、正式测试和制图。
+
+```zsh
+bash script/run_course_seed_repeat.sh task4-closed-set
+```
+
+5e-4 的验证均值为 70.37%，1e-4 为 70.06%，报告据此采用 5e-4。三种子的验证及测试交叉熵都降低，测试均值分别为 69.54% 和 69.53%，seed 42 的准确率增益在另外两个种子中反向。[六组比较与新运行归档](AGENTS.md#任务-4--方式-2-权重衰减的三种子复测) · [配对统计归档](runs/task4-closed-set-repeat/report_statistics.json)
 
 ### 输出文件
 

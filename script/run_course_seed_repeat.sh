@@ -19,6 +19,7 @@ case "$mode" in
     "") batch_dir="runs/course-seed-repeat" ;;
     task2-cross-drawer) batch_dir="runs/task2-cross-drawer-repeat" ;;
     task2-margin-grid) batch_dir="runs/task2-margin-grid-repeat" ;;
+    task4-closed-set) batch_dir="runs/task4-closed-set-repeat" ;;
     *) printf '未知复测模式 %s\n' "$mode" >&2; exit 2 ;;
 esac
 mkdir -p "$batch_dir"
@@ -84,6 +85,15 @@ run_one() {
     touch "$job_dir/complete"
 }
 
+# 方式 2 的 seed 42 两档归档已完成，这里成对补齐另两个种子。
+if [ "$mode" = task4-closed-set ]; then
+    for seed in 43 44; do
+        run_one "seed$seed-wd-1e-4" task4 configs/task4/course.toml "$seed" --protocol closed-set
+        run_one "seed$seed-wd-5e-4" task4 script/script-cfg/task4_course_wd_5e-4.toml "$seed" --protocol closed-set
+    done
+    exit 0
+fi
+
 # seed 42 的完整网格及 seed 43、44 的两个无增强 1.5 间隔已归档。
 # 此模式只补齐剩余 14 组，沿用原预设中的采样预算、增强与优化参数。
 if [ "$mode" = task2-margin-grid ]; then
@@ -128,4 +138,5 @@ done
 # 在项目根目录运行 bash script/run_course_seed_repeat.sh。
 # 补跑任务 2 跨编号组用 bash script/run_course_seed_repeat.sh task2-cross-drawer。
 # 补齐任务 2 间隔网格用 bash script/run_course_seed_repeat.sh task2-margin-grid。
+# 补齐任务 4 方式 2 用 bash script/run_course_seed_repeat.sh task4-closed-set。
 # 若已激活其它环境，可用 OMNIGLOT_PYTHON 指向该环境的 Python。

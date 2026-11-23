@@ -1,0 +1,26 @@
+# 任务 3 报告主对照。每轮重采样 B，30k 三元组及间隔 0.5。
+# 固定 seed 42，使用原课程版训练设置。路径相对于项目根目录。
+data_dir = "data"
+run_dir = "runs/task3_report"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "spatial28"
+embedding_dim = 128
+margin = 0.5
+
+[training]
+sampling = "epoch_random"
+train_triplets = 30000
+validation_triplets = 10000
+affine_copies = 0
+batch_size = 128
+max_epochs = 200
+patience = 20
+learning_rate = 0.01
+learning_rate_decay = 0.99
+initial_momentum = 0.5
+maximum_momentum = 0.9
+momentum_ramp_epochs = 20
+weight_decay = 0.0001
+num_workers = 0
