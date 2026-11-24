@@ -19,6 +19,7 @@ omniglot-learning = "omniglot_learning.task1.cli:main"
 omniglot-contrastive = "omniglot_learning.task2.cli:main"
 omniglot-triplet = "omniglot_learning.task3.cli:main"
 omniglot-classifier = "omniglot_learning.task4.cli:main"
+omniglot-analysis = "omniglot_learning.task5.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -720,3 +720,15 @@ PYTHONPATH=src python -m omniglot_learning.task_t.cli --config configs/task-t/tr
 ```zsh
 PYTHONPATH=src python -m omniglot_learning.task_t.cli --config configs/task-t/transformer_conv_stem.toml compare
 ```
+
+## 任务 5 分析与讨论
+
+分析涵盖任务 1–4、困难样本挖掘与 Transformer 扩展。查看[分析正文](docs/analysis.md)、[图件与统计目录](docs/report/)和[所用运行清单](docs/report/run_inventory.csv)。
+
+在项目根目录，从现有归档和解压后的 Omniglot PNG 批量复现图件。
+
+```zsh
+PYTHONPATH=src python -m omniglot_learning.task5.cli
+```
+
+可编辑安装后也可执行 `omniglot-analysis`。默认读取 `runs/` 和 `data/omniglot-py/`，输出到 `docs/report/`。可用 `--runs-dir`、`--data-dir`、`--output-dir` 指定位置，用 `--font-path` 指定 Times New Roman 文件或目录。输出含 SVG、300 dpi PNG、归档清单 CSV 和数值摘要 JSON。
