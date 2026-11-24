@@ -30,7 +30,7 @@
 数据为Omniglot公开发布的手写字符PNG<sup>[2]</sup>。本地原始目录包含50个字母表、1623个字符类，每类20个书写实例，共32460张图。字母表实际含14至55个字符类。文件名末尾编号标识该字母表中的书写槽位，可用于在表内构造不同编号的查询和支持。预处理以Pillow读取灰度图，课程输入经双线性缩放至28×28，论文尺寸对照保留105×105。两种输入均作灰度反转和浮点归一化。
 
 $$
-X_{ij}=\frac{255-I_{ij}}{255} \tag{1}
+X_{ij}=\frac{255-I_{ij}}{255}
 $$
 
 式中，$I_{ij}$为灰度转换和必要缩放后的第$i$行、第$j$列原始像素值，范围为0至255。$X_{ij}$为输入张量对应像素，转换为32位浮点数，背景较暗、笔画较亮。$i,j$分别遍历输出图的行和列。模型批输入形状为$B\times1\times H\times W$，$B$为批量大小，$H,W$为图像的高和宽，单通道存储灰度。仿射副本只对指定图像对生效，闭集ViT的平移增强只使用训练图。
@@ -85,7 +85,7 @@ Koch等<sup>[1]</sup>把未见字符的单样本识别分解为同类／异类�
 归档对应的课程版和论文尺寸版参数量分别为9963648和38951744。填充让课程版在末层保留3×3的字形位置，历史有效卷积布局的末层空间图为1×1。编码与评分的计算如下。
 
 $$
-\mathbf{h}_{i}=\sigma\left( f_{\theta}(\mathbf{x}_{i}) \right),\quad s=\sum_{j=1}^{D} w_{j}\left\lvert h_{1j}-h_{2j} \right\rvert,\quad p=\sigma(s) \tag{2}
+\mathbf{h}_{i}=\sigma\left( f_{\theta}(\mathbf{x}_{i}) \right),\quad s=\sum_{j=1}^{D} w_{j}\left\lvert h_{1j}-h_{2j} \right\rvert,\quad p=\sigma(s)
 $$
 
 其中$i\in\{1,\,2\}$表示图像对中的位置，$\mathbf{x}_{i}$是形状为$1\times H\times H$的图像，$H$为输入边长。$f_{\theta}$是卷积、池化和全连接组成的编码器，$\theta$是两支共享的参数，$\sigma$表示Sigmoid函数。$\mathbf{h}_{i}$是$D$维特征，$D=4096$，$h_{ij}$和$w_{j}$分别是第$j$个特征坐标及对应的可学习评分权重。$s$是线性层的同类评分，$p$是同类概率。评分层无偏置，两个分支共享全部卷积和全连接权重。
@@ -101,7 +101,7 @@ common/pairs.py的_sample_pairs在完成数据划分后采样。每个划分的�
 训练用带评分的二元交叉熵。下式展开数据项与优化时加入的逐层正则项。
 
 $$
-\mathcal{L}=-\frac{1}{B}\sum_{i=1}^{B} \left[ y_{i}\log\,p_{i}+(1-y_{i})\log(1-p_{i}) \right]+\frac{1}{2}\sum_{\ell} \lambda_{\ell}\left\lVert W_{\ell} \right\rVert_{F}^{2} \tag{3}
+\mathcal{L}=-\frac{1}{B}\sum_{i=1}^{B} \left[ y_{i}\log\,p_{i}+(1-y_{i})\log(1-p_{i}) \right]+\frac{1}{2}\sum_{\ell} \lambda_{\ell}\left\lVert W_{\ell} \right\rVert_{F}^{2}
 $$
 
 其中$\mathcal{L}$为目标函数，$B$为当前批次的对数，$i$从1到$B$遍历配对，$p_{i}$和$y_{i}$分别是第$i$对的同类概率和标签，$\log$为自然对数。$\ell$遍历卷积层、全连接特征层和评分层，$W_{\ell}$为对应施加正则的参数张量，$\lambda_{\ell}$为优化器对该层采用的权重衰减系数，$\left\lVert \cdot \right\rVert_{F}^{2}$对元素平方求和。task1/experiment.py的train_epoch把原始评分交给BCEWithLogitsLoss，正则由SGD的weight_decay实现，日志记录未加正则项的数据损失。课程版默认统一衰减，论文尺寸版按层衰减权重，偏置衰减设为0，同时允许逐层覆盖学习率、动量上限和权重正则。显式配置的L2系数乘2后传给SGD。当前论文尺寸版在学习率衰减时换算动量缓冲区，使动量作用于上一步的参数更新量。课程版沿用SGD的梯度缓冲递推。
@@ -111,7 +111,7 @@ $$
 成对二分类先在10000个验证对上从候选概率阈值中选择准确率最高者，并列时选离0.5最近者。固定该阈值后在10000个测试对上报告准确率。20类单样本识别按同一字母表每类一张支持图构成候选集合，直接对20个概率排序，预测规则如下。
 
 $$
-\hat{c}=\operatorname{arg\,max}\limits_{1\le j\le20}\,p(\mathbf{x}_{q},\mathbf{x}_{j}^{s}) \tag{4}
+\hat{c}=\operatorname{arg\,max}\limits_{1\le j\le20}\,p(\mathbf{x}_{q},\mathbf{x}_{j}^{s})
 $$
 
 其中$\hat{c}$为预测的候选位置，对应该支持图的字符，$j$为候选位置，$\mathbf{x}_{q}$为查询图，$\mathbf{x}_{j}^{s}$为第$j$张支持图。$p(\cdot,\cdot)$为上一节定义的成对同类概率，$\mathrm{arg}\,\max$返回最大概率的下标，并列时按候选顺序取首次出现者。验证使用按种子固定的16组共320次查询。正式测试使用Lake等[2]的固定20组共400次查询。task1/evaluation.py的episode_probabilities对每张图只编码一次，再广播计算查询和支持图的分数矩阵。evaluate_episodes保存候选分数、正确位置和预测位置。
@@ -167,13 +167,13 @@ $$
 图 5 任务2课程版的共享编码、单位嵌入与距离度量
 
 $$
-\mathbf{z}_{i}=\frac{\mathbf{u}_{i}}{\max(\left\lVert \mathbf{u}_{i} \right\rVert_{2},\varepsilon)},\quad d=\left\lVert \mathbf{z}_{1}-\mathbf{z}_{2} \right\rVert_{2} \tag{5}
+\mathbf{z}_{i}=\frac{\mathbf{u}_{i}}{\max(\left\lVert \mathbf{u}_{i} \right\rVert_{2},\varepsilon)},\quad d=\left\lVert \mathbf{z}_{1}-\mathbf{z}_{2} \right\rVert_{2}
 $$
 
 其中$i\in\{1,\,2\}$是图像在配对中的位置，$\mathbf{u}_{i}$为128维线性特征，$\mathbf{z}_{i}$为归一化结果，$\left\lVert \cdot \right\rVert_{2}$为欧氏范数，$\varepsilon$是归一化时预防除零的极小常数，$d$是两张图归一化特征的欧氏距离，$\max$取两项较大值。本项目对Hadsell等[3]的损失改用同类为1的标签并省略公共的二分之一系数，单对损失为
 
 $$
-\ell(d,y)=y\,d^{2}+(1-y)\left[ \max(0,m-d) \right]^{2} \tag{6}
+\ell(d,y)=y\,d^{2}+(1-y)\left[ \max(0,m-d) \right]^{2}
 $$
 
 其中$\ell(d,y)$为单个配对的对比损失，$y=1$表示同类，$y=0$表示异类，$m$为异类嵌入的欧氏距离间隔，代码对当前批次所有$\ell$等权平均。第一项拉近同类，第二项只对距离小于$m$的异类产生惩罚。单位向量之间欧氏距离最大为2，故配置限定$0<m<2$。增大间隔会扩展可能产生损失的异类距离范围，也改变损失尺度。跨间隔比较以验证正确数为依据。
@@ -181,7 +181,7 @@ $$
 测试时每道题只选择距离最近的一张支持图。分别比较欧氏和曼哈顿距离，规则为
 
 $$
-d_{2}=\left\lVert \mathbf{z}_{q}-\mathbf{z}_{j}^{s} \right\rVert_{2},\quad d_{1}=\left\lVert \mathbf{z}_{q}-\mathbf{z}_{j}^{s} \right\rVert_{1},\quad\hat{c}=\operatorname{arg\,min}\limits_{1\le j\le20}\,d_{r}(\mathbf{z}_{q},\mathbf{z}_{j}^{s}) \tag{7}
+d_{2}=\left\lVert \mathbf{z}_{q}-\mathbf{z}_{j}^{s} \right\rVert_{2},\quad d_{1}=\left\lVert \mathbf{z}_{q}-\mathbf{z}_{j}^{s} \right\rVert_{1},\quad\hat{c}=\operatorname{arg\,min}\limits_{1\le j\le20}\,d_{r}(\mathbf{z}_{q},\mathbf{z}_{j}^{s})
 $$
 
 其中$\mathbf{z}_{q}$和$\mathbf{z}_{j}^{s}$分别为查询图和第$j$张支持图的嵌入，$j$遍历20个候选位置，$\left\lVert \cdot \right\rVert_{1}$为各坐标绝对值之和。$d_{1}$和$d_{2}$分别表示该查询与候选的曼哈顿、欧氏距离，$r=1$或2表示验证选中的距离，$\mathrm{arg}\,\min$返回距离最小的位置$\hat{c}$，相同距离时取候选列表中首个位置。训练始终按欧氏距离计算。
@@ -255,13 +255,13 @@ task2/model.py的ContrastiveSiamese.encode调用forward_features后用F.normaliz
 课程版采用spatial28骨干。输入为1×28×28，第一层5×5卷积输出64×28×28，池化后为64×14×14。随后两个3×3卷积各输出128通道，池化后的空间尺寸由14×14降至7×7、再降至3×3。第四层3×3卷积输出256×3×3，不接池化。四层卷积均为步长1并接ReLU，第一层填充2，后续填充1，前三次最大池化窗口和步长均为2。最后展平为2304维，经全连接层输出128维线性特征。每张图的特征用FP32做L2归一化。卷积及特征层采用PyTorch默认初始化，三个分支共用813312个参数。
 
 $$
-D_{p}=\left\lVert \mathbf{h}_{a}-\mathbf{h}_{p} \right\rVert_{2}^{2},\quad\quad D_{n}=\left\lVert \mathbf{h}_{a}-\mathbf{h}_{n} \right\rVert_{2}^{2} \tag{8}
+D_{p}=\left\lVert \mathbf{h}_{a}-\mathbf{h}_{p} \right\rVert_{2}^{2},\quad\quad D_{n}=\left\lVert \mathbf{h}_{a}-\mathbf{h}_{n} \right\rVert_{2}^{2}
 $$
 
 式中，$\mathbf{h}_{a}$、$\mathbf{h}_{p}$和$\mathbf{h}_{n}$分别为锚点、正例和负例的归一化特征，$\left\lVert \cdot \right\rVert_{2}$为欧氏范数，$D_{p}$和$D_{n}$分别表示锚点到正例和负例的平方欧氏距离。
 
 $$
-\ell_{\mathrm{tri}}=\max\{0,D_{p}-D_{n}+m\} \tag{9}
+\ell_{\mathrm{tri}}=\max\{0,D_{p}-D_{n}+m\}
 $$
 
 式中，$\ell_{\mathrm{tri}}$为单个三元组的损失，$D_{p}$和$D_{n}$分别为正例和负例的平方欧氏距离，$m$为期望的最小平方距离差。按FaceNet<sup>[4]</sup>的形式，当$D_{n}$至少比$D_{p}$大$m$时，该样本的数据损失为零。损失大于零的三元组记为活跃。归一化特征之间的平方欧氏距离上界为4，实现限定$0<m<4$。该间隔约束两个距离的差值，与任务2的异类绝对欧氏距离阈值具有不同含义。
@@ -299,7 +299,7 @@ Wu等<sup>[5]</sup>在深度度量学习实验中比较了负例采样方式，�
 设计三个训练组来区分组合覆盖和负例选择。A组固定随机池，每轮重排。B组每轮新抽取30000个三元组。C组每轮生成与B组相同的锚点、正例和初始负例，前五轮只用随机组合，从第六轮起对15000条随机抽中的记录尝试更换负例。逐轮采样让两个种子到第10轮时均累计接触约98%的无序锚点与正例组合。B、C的锚点与正例一致，两组之间的训练差异从第六轮的负例替换开始。
 
 $$
-D_{p}<D_{n}<D_{p}+m \tag{10}
+D_{p}<D_{n}<D_{p}+m
 $$
 
 式中，$D_{p}$为当前编码器下锚点到固定正例的平方欧氏距离，$D_{n}$为锚点到候选负例的平方欧氏距离，$m$为三元组间隔。这个半困难条件表示正例已经排在负例之前，距离优势还未达到间隔。参考FaceNet<sup>[4]</sup>，保留这些仍有损失的负例，可以给模型提供较接近边界的训练信号。候选属于训练划分内的同一字母表和不同字符，其书写编号匹配正例。C组于轮初用当前模型分批编码11568张训练图，缓存特征用于筛选，在合格候选中均匀抽取一个，无候选则沿用原负例。最终选中的图像重新经过训练前向与反向，缓存只用于选样。50%是尝试挖掘的比例，候选命中后也可能再次抽中原负例。
@@ -348,7 +348,7 @@ C的两个种子从第六轮84.35%、83.56%的命中率降至末轮23.69%、30.4
 图 13 常规CNN的分类训练与两种推理路径
 
 $$
-\ell_{\mathrm{CE}}(\mathbf{z},y)=\log\left( \sum_{c=1}^{K} \exp(z_{c}) \right)-z_{y} \tag{11}
+\ell_{\mathrm{CE}}(\mathbf{z},y)=\log\left( \sum_{c=1}^{K} \exp(z_{c}) \right)-z_{y}
 $$
 
 式中，$\ell_{\mathrm{CE}}$为单张图像的多类交叉熵，$\mathbf{z}$为分类头输出的分数向量，$z_{c}$为类别$c$对应的分数，$y$为真实类别编号，$z_{y}$为真实类别的分数，$K$为训练类别数。该式等于正确类别的softmax概率取负对数。实现将原始分类分数和整数标签直接交给torch.nn.functional.cross_entropy，按小批次平均损失更新骨干和分类头。
@@ -413,7 +413,7 @@ Transformer扩展沿用任务4方式2的1623类闭集划分。每类12张训练�
 每张图在序列首位拼接一个可训练的CLS向量，再加上覆盖整个序列的可学习绝对位置向量。
 
 $$
-Z^{(0)}=\operatorname{Concat}(z_{\mathrm{CLS}},X)+P \tag{12}
+Z^{(0)}=\operatorname{Concat}(z_{\mathrm{CLS}},X)+P
 $$
 
 式中，$X$为逐图生成的图像令牌矩阵，$z_{\mathrm{CLS}}$为128维类别向量，$P$为位置嵌入矩阵，$Z^{(0)}$为编码器输入。若图像令牌数为$N$，则$X$、$P$和$Z^{(0)}$分别为$N\times128$、$(N+1)\times128$和$(N+1)\times128$。$B$为批大小。普通网格的总序列长为50，密网格为197，CLS亦有自己的位置向量。图17给出验证优选的卷积入口与等权平均读出在闭集分类中的前向路径。
@@ -427,19 +427,19 @@ $$
 编码器默认堆叠4层，深度对照堆叠6层。每层采用预归一化和残差连接，每个令牌的模型维度为128，多头自注意力使用4个头。每个头的投影宽度为32，先由归一化序列生成查询、键和值，再在键的位置维度做softmax。
 
 $$
-A_{h}=\operatorname{softmax}\left( \frac{Q_{h}K_{h}^{\mathsf{T}}}{\sqrt{d_{h}}} \right)V_{h} \tag{13}
+A_{h}=\operatorname{softmax}\left( \frac{Q_{h}K_{h}^{\mathsf{T}}}{\sqrt{d_{h}}} \right)V_{h}
 $$
 
 式中，$h$为注意力头编号，$Q_{h}$、$K_{h}$和$V_{h}$分别为该头的查询矩阵、键矩阵和值矩阵，尺寸均为$(N+1)\times d_{h}$，其中$d_{h}=32$。$Q_{h}K_{h}^{\mathsf{T}}$包含各查询位置与键位置的匹配分数，$A_{h}$为该头的输出矩阵，与值矩阵同形，每行是相应查询对各值向量的加权和。4个头的输出沿特征维拼接并经线性投影，恢复每个令牌的128维表示。各位置随后独立通过128→512→128的前馈网络，中间使用GELU。
 
 $$
-U^{(\ell)}=Z^{(\ell-1)}+\operatorname{MHA}\left( \mathrm{LN}_{1}\left( Z^{(\ell-1)} \right) \right) \tag{14}
+U^{(\ell)}=Z^{(\ell-1)}+\operatorname{MHA}\left( \mathrm{LN}_{1}\left( Z^{(\ell-1)} \right) \right)
 $$
 
 式中，$\ell$为编码层编号，$Z^{(\ell-1)}$为当前层输入，$\mathrm{LN}_{1}$为注意力子层之前的层归一化，$\operatorname{MHA}$为多头自注意力及输出投影，$U^{(\ell)}$为注意力子层经残差相加后的序列。
 
 $$
-Z^{(\ell)}=U^{(\ell)}+\operatorname{FFN}\left( \mathrm{LN}_{2}\left( U^{(\ell)} \right) \right) \tag{15}
+Z^{(\ell)}=U^{(\ell)}+\operatorname{FFN}\left( \mathrm{LN}_{2}\left( U^{(\ell)} \right) \right)
 $$
 
 式中，$\mathrm{LN}_{2}$为前馈子层之前的层归一化，$\operatorname{FFN}$为前馈网络，$Z^{(\ell)}$为当前层输出。实验中的注意力和前馈层dropout均为0。各层独立初始化，入口和主要投影权重使用Xavier均匀初始化，CLS及位置向量使用标准差0.02的截断正态初始化。
@@ -447,7 +447,7 @@ $$
 末层序列可取第0个位置的CLS特征，也可在其余49个或196个图像令牌上作等权平均。SeqPool借鉴紧凑卷积Transformer的可训练序列汇总<sup>[7]</sup>，对每个图像令牌计算一个分数，沿位置归一化后求加权和。
 
 $$
-a_{i}=\frac{\exp(w^{\mathsf{T}}z_{i})}{\sum_{j=1}^{N} \exp(w^{\mathsf{T}}z_{j})},\quad f=\sum_{i=1}^{N} a_{i}z_{i} \tag{16}
+a_{i}=\frac{\exp(w^{\mathsf{T}}z_{i})}{\sum_{j=1}^{N} \exp(w^{\mathsf{T}}z_{j})},\quad f=\sum_{i=1}^{N} a_{i}z_{i}
 $$
 
 式中，$z_{i}$和$z_{j}$为末层中第$i$和第$j$个图像令牌，$i,j$取1至$N$，$w$为128维可学习打分向量，$a_{i}$为第$i$个位置的权重，$f$为128维图像特征。打分向量零初始化，所以SeqPool从等权汇总开始。等权平均与SeqPool均保留CLS参与前向注意力，汇总时只使用图像令牌。三种读出的128维特征经末端层归一化及ReLU，再交给同结构、独立训练的1623类线性分类头。训练用交叉熵，测试取最大logit的类别。
@@ -461,7 +461,7 @@ SGD组采用初始学习率0.05、每轮乘0.99的指数衰减和$5\times{10}^{-
 AdamW组和卷积平均读出SGD基线使用同样的骨干及无增强输入。AdamW的两个矩估计系数为0.9、0.999，解耦权重衰减为0.01。前5轮把学习率从$6\times{10}^{-5}$线性升到$3\times{10}^{-4}$，随后余弦衰减，配置的第200轮终值为$3\times{10}^{-6}$。
 
 $$
-\eta_{t}=\eta_{\min}+\frac{\eta_{\max}-\eta_{\min}}{2}\left( 1+\cos\left( \pi\frac{t-T_{w}}{T-T_{w}} \right) \right) \tag{17}
+\eta_{t}=\eta_{\min}+\frac{\eta_{\max}-\eta_{\min}}{2}\left( 1+\cos\left( \pi\frac{t-T_{w}}{T-T_{w}} \right) \right)
 $$
 
 式中，$\eta_{t}$为热身结束后第$t$轮的学习率，$\eta_{\max}$和$\eta_{\min}$为峰值与配置终值，$T_{w}=5$为热身轮数，$T=200$为预算上限。该组第51轮达峰、第71轮早停。与SGD的对照同时改变优化器、衰减系数与学习率轨迹。
@@ -537,7 +537,7 @@ $$
 固定权重的测试正确率为正确数除以总数。图20的误差线使用Wilson 95%得分区间[8]。在二项抽样条件下，区间可写成
 
 $$
-\frac{\hat{p}+z^{2}/(2n)\pm z\sqrt{\hat{p}(1-\hat{p})/n+z^{2}/(4n^{2})}}{1+z^{2}/n} \tag{18}
+\frac{\hat{p}+z^{2}/(2n)\pm z\sqrt{\hat{p}(1-\hat{p})/n+z^{2}/(4n^{2})}}{1+z^{2}/n}
 $$
 
 式中，$n$为测试样本数，$\hat{p}$为观察准确率，$z$为标准正态分布的97.5%分位数。任务1、任务2、任务3 B和任务4方式1的区间分别为57.66%至67.10%、71.58%至79.93%、82.80%至89.50%和66.63%至75.47%。每个区间描述一个固定检查点的测试比例。同一题在两模型上可能同时答对或同时答错，比较模型差异时要保留这种配对关系。Lake测试每40题共享一个字母表，20题共享一套候选，因此还应在配对分析中考察这种聚集。
@@ -545,7 +545,7 @@ $$
 逐题配对首先核对查询编号、图像路径、候选顺序和真实位置，并复算预测分数的排序。比较同一题的两次判定，记基准错而候选对为$b$题，基准对而候选错为$c$题。精确双侧McNemar检验[9]在判定不同的$b+c$道题上，以两个方向各占一半作为零假设。
 
 $$
-p_{\mathrm{exact}}=\min\left( 1,\,2\sum_{k=0}^{\min(b,c)} \frac{\binom{b+c}{k}}{2^{b+c}} \right) \tag{19}
+p_{\mathrm{exact}}=\min\left( 1,\,2\sum_{k=0}^{\min(b,c)} \frac{\binom{b+c}{k}}{2^{b+c}} \right)
 $$
 
 式中，$k$为二项分布尾部中各可能的次数，$p_{\mathrm{exact}}$为精确检验的双侧概率。作为聚集敏感性检查，先对每个字母表计算净多答对的题数，再按字母表整体交换两模型的标签，计算2的10次方组符号组合下总体差值绝对值超过或等于观察值的比例。置换零假设允许各字母表独立整体交换两模型标签。使用相同测试题的多个种子构成重复运行，逐种子报告检验值，种子平均用于描述表现。
