@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+from pathlib import Path
 from time import perf_counter
 
 import torch
@@ -388,8 +389,12 @@ class ContrastiveExperiment:
             if state["stop_reason"]:
                 break
 
-    def evaluate(self) -> dict:
-        """以验证最优权重和距离执行独立测试，保存指标与逐查询距离。
+    def evaluate(self, *, distance: str | None = None, output_dir: Path | None = None) -> dict:
+        """以验证最优权重执行独立测试，保存指标与逐查询距离。
+
+        Args:
+            distance (str | None): 复评用的固定距离。默认使用验证选出的距离。
+            output_dir (Path | None): 固定距离复评结果的独立目录。
 
         Returns:
             dict: 含 400 次 20-way 判定、成对损失及训练记录的测试摘要。
@@ -398,6 +403,16 @@ class ContrastiveExperiment:
             RuntimeError: 训练尚未达到停止条件。
         """
         config = self.config
+        if distance is not None:
+            if distance not in DISTANCE_METRICS or output_dir is None:
+                raise ValueError("固定距离复评需要合法距离和独立输出目录")
+            output_dir = output_dir.resolve()
+            if output_dir == config.run_dir.resolve() or (output_dir / "config.json").exists():
+                raise ValueError("固定距离复评请使用独立目录")
+        elif output_dir is not None:
+            raise ValueError("使用独立输出目录时需要指定复评距离")
+        else:
+            output_dir = config.run_dir
         settings = config.training
         corpus, train, validation, test = load_data(config.data_dir, config.image_size)
         description = describe_data(corpus, (train, validation, test))
@@ -409,7 +424,10 @@ class ContrastiveExperiment:
         model.load_state_dict(state["best_model"])
         model.eval()
         best = state["best_validation"]
-        distance_metric = best["distance_metric"]
+        validation_distance = best["distance_metric"]
+        distance_metric = validation_distance
+        if distance is not None:
+            distance_metric = distance
 
         test_episodes = build_episodes(test, 20, config.seed)
         start_time = perf_counter()
@@ -425,6 +443,8 @@ class ContrastiveExperiment:
         metrics["embedding_dim"] = config.embedding_dim
         metrics["margin"] = config.margin
         metrics["distance_metric"] = distance_metric
+        if distance is not None:
+            metrics["validation_selected_distance"] = validation_distance
         metrics["decision_seconds"] = decision_seconds
         metrics["test_pair_contrastive_loss"] = pair_loss
         metrics["test_pairs"] = len(test_pairs)
@@ -435,6 +455,7 @@ class ContrastiveExperiment:
         metrics["training_seconds"] = sum(row["seconds"] for row in state["history"])
         metrics["evaluation_device"] = str(self.device)
         predictions = {"distance_metric": distance_metric, "trials": trials[distance_metric]}
-        write_json(config.run_dir / "predictions.json", predictions)
-        write_json(config.run_dir / "metrics.json", metrics)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        write_json(output_dir / "predictions.json", predictions)
+        write_json(output_dir / "metrics.json", metrics)
         return metrics

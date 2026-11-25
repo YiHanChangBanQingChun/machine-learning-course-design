@@ -6,34 +6,50 @@ from torch.nn import functional as F
 
 
 def conv_norm(in_channels: int, out_channels: int, kernel: int, stride: int = 1) -> nn.Sequential:
-    return nn.Sequential(
-        nn.Conv2d(in_channels, out_channels, kernel, stride, kernel // 2, bias=False),
+    """构建保留空间对齐的卷积和批归一化。"""
+    padding = kernel // 2
+    block = nn.Sequential(
+        nn.Conv2d(in_channels, out_channels, kernel, stride, padding, bias=False),
         nn.BatchNorm2d(out_channels),
     )
+    return block
 
 
 class ResidualBlock(nn.Module):
+    """两层卷积的残差块，尺寸变化时投影捷径分支。"""
+
     def __init__(self, in_channels: int, out_channels: int, stride: int) -> None:
+        """在第一层卷积和捷径上使用相同的下采样步长。"""
         super().__init__()
         self.conv1 = conv_norm(in_channels, out_channels, 3, stride)
         self.conv2 = conv_norm(out_channels, out_channels, 3)
-        self.skip = (
-            nn.Identity() if in_channels == out_channels and stride == 1
-            else conv_norm(in_channels, out_channels, 1, stride)
-        )
+        if in_channels == out_channels and stride == 1:
+            self.skip = nn.Identity()
+        else:
+            self.skip = conv_norm(in_channels, out_channels, 1, stride)
 
     def forward(self, images: torch.Tensor) -> torch.Tensor:
-        features = self.conv2(F.relu(self.conv1(images)))
-        return F.relu(features + self.skip(images))
+        """计算卷积分支与捷径之和，再施加 ReLU。"""
+        features = self.conv1(images)
+        activations = F.relu(features)
+        residual = self.conv2(activations)
+        shortcut = self.skip(images)
+        updated = F.relu(residual + shortcut)
+        return updated
 
 
 class SpatialEncoder(nn.Module):
     """Fuse fine and coarse spatial features, then learn global and local embeddings."""
 
     def __init__(
-        self, classes: int, width: int = 32, local_weight: float = 0.0,
-        image_size: int = 40, learned_relation: bool = False,
+        self,
+        classes: int,
+        width: int = 32,
+        local_weight: float = 0.0,
+        image_size: int = 40,
+        learned_relation: bool = False,
     ) -> None:
+        """建立多尺度卷积、全局向量及可选的局部匹配分支。"""
         super().__init__()
         self.stem = nn.Sequential(conv_norm(1, width, 5, 2), nn.ReLU())
         self.fine = ResidualBlock(width, width, 1)
@@ -55,44 +71,71 @@ class SpatialEncoder(nn.Module):
             self.relation = nn.Sequential(nn.Linear(2 * grid_positions, 64), nn.GELU(), nn.Linear(64, 1))
             nn.init.zeros_(self.relation[-1].weight)
             nn.init.zeros_(self.relation[-1].bias)
-        positions = torch.cartesian_prod(torch.arange(grid_side), torch.arange(grid_side)).float()
+        coordinates = torch.arange(grid_side)
+        positions = torch.cartesian_prod(coordinates, coordinates).float()
         offset = positions[:, None] - positions[None, :]
-        cost = 0.035 * (5 / grid_side)**2 * offset.square().sum(-1)
+        # 以 5×5 网格为基准缩放位移代价，使不同分辨率下的相对位移可比。
+        squared_distance = offset.square().sum(dim=-1)
+        relative_scale = (5 / grid_side) ** 2
+        cost = 0.035 * relative_scale * squared_distance
         self.register_buffer("position_cost", cost, persistent=False)
 
     def forward(self, images: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor | None]:
-        middle = self.middle(self.fine(self.stem(images)))
+        """返回每张图的单位全局向量及可选的栅格单位向量。"""
+        stem_features = self.stem(images)
+        fine = self.fine(stem_features)
+        middle = self.middle(fine)
         coarse = self.coarse(middle)
+        # 两个尺度对齐到同一栅格后沿通道拼接。
         mid_grid = F.avg_pool2d(self.middle_projection(middle), 2)
         coarse_grid = self.coarse_projection(coarse)
         grid = torch.cat((mid_grid, coarse_grid), dim=1)
-        global_features = F.normalize(self.embedding(grid.flatten(1)), dim=-1)
+        projected = self.embedding(grid.flatten(1))
+        global_features = F.normalize(projected, dim=-1)
         local_features = None
         if self.local_weight:
-            local_features = F.normalize(self.local_projection(grid).flatten(2).transpose(1, 2), dim=-1)
+            local_grid = self.local_projection(grid)
+            descriptors = local_grid.flatten(2).transpose(1, 2)
+            local_features = F.normalize(descriptors, dim=-1)
         return global_features, local_features
 
     def similarities(
-        self, query: torch.Tensor, support: torch.Tensor,
-        query_local: torch.Tensor | None, support_local: torch.Tensor | None,
+        self,
+        query: torch.Tensor,
+        support: torch.Tensor,
+        query_local: torch.Tensor | None,
+        support_local: torch.Tensor | None,
     ) -> torch.Tensor:
+        """为每组任务返回 [query, support] 的成对全局与局部融合分数。"""
         global_scores = query @ support.transpose(-2, -1)
         if query_local is None or support_local is None:
             return global_scores
-        episodes, queries, positions, _ = query_local.shape
-        supports = support_local.size(1)
-        patch_scores = query_local.flatten(1, 2) @ support_local.flatten(1, 2).transpose(-2, -1)
-        patch_scores = patch_scores.reshape(episodes, queries, positions, supports, positions)
-        patch_scores = patch_scores.transpose(2, 3) - self.position_cost.to(patch_scores.device)
-        # Match in both directions so that extra and missing strokes both affect the score.
+        episode_count, query_count, grid_positions, _ = query_local.shape
+        support_count = support_local.size(1)
+        query_patches = query_local.flatten(1, 2)
+        support_patches = support_local.flatten(1, 2)
+        patch_scores = query_patches @ support_patches.transpose(-2, -1)
+        patch_scores = patch_scores.reshape(episode_count, query_count, grid_positions, support_count, grid_positions)
+        position_cost = self.position_cost.to(patch_scores.device)
+        patch_scores = patch_scores.transpose(2, 3) - position_cost
+        # 双向取最佳栅格对应，使多余和遗漏的笔画都能影响分数。
         query_match = patch_scores.amax(-1)
         support_match = patch_scores.amax(-2)
         local_scores = 0.5 * (query_match.mean(-1) + support_match.mean(-1))
         if self.relation is not None:
-            # A symmetric correction can learn which spatial mismatches predict class changes.
-            features = torch.cat((query_match + support_match, (query_match - support_match).abs()), dim=-1)
-            local_scores = local_scores + self.relation(features).squeeze(-1)
-        return (1 - self.local_weight) * global_scores + self.local_weight * local_scores
+            # 用和与绝对差构造对称特征，使交换两张图后的修正值相同。
+            match_sum = query_match + support_match
+            match_difference = (query_match - support_match).abs()
+            relation_features = torch.cat((match_sum, match_difference), dim=-1)
+            correction = self.relation(relation_features).squeeze(-1)
+            local_scores = local_scores + correction
+        global_weight = 1 - self.local_weight
+        scores = global_weight * global_scores + self.local_weight * local_scores
+        return scores
 
     def training_logits(self, embeddings: torch.Tensor) -> torch.Tensor:
-        return 24.0 * F.linear(embeddings, F.normalize(self.classifier.weight, dim=-1))
+        """使用单位类别权重计算训练辅助头的余弦 logits。"""
+        class_weights = F.normalize(self.classifier.weight, dim=-1)
+        cosine_scores = F.linear(embeddings, class_weights)
+        logits = 24.0 * cosine_scores
+        return logits

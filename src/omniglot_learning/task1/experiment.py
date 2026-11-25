@@ -41,8 +41,10 @@ def build_optimizer(model: KochSiamese, config: Config) -> torch.optim.SGD:
     """
     settings = config.training
     parameters = model.parameters()
-    paper_velocity = config.architecture == "paper105"
-    if config.layers or paper_velocity:
+    paper_layout = config.architecture == "paper105"
+    # 历史 SGD 对照只切换动量递推，保留论文布局的逐层参数组及偏置规则。
+    paper_velocity = paper_layout and not config.legacy_sgd
+    if config.layers or paper_layout:
         groups = []
         for name in OPTIMIZER_LAYERS:
             if name == "similarity_layer":
@@ -255,6 +257,10 @@ class Experiment:
         optimizer = build_optimizer(model, config)
         if resume:
             state = self._read_checkpoint(signature)
+            if config.legacy_sgd:
+                saved_groups = state["optimizer"]["param_groups"]
+                if any(group.get("paper_velocity") for group in saved_groups):
+                    raise ValueError("--legacy-sgd 只能继续使用旧 SGD 梯度缓冲的归档")
             model.load_state_dict(state["model"])
             optimizer.load_state_dict(state["optimizer"])
             if scaler is not None:

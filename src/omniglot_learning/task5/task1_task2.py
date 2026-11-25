@@ -1,5 +1,6 @@
 """对照任务 1 复现结果及任务 2 间隔、配对和输入布局实验。"""
 
+from itertools import combinations
 from math import ceil
 from pathlib import Path
 from statistics import mean, median, stdev
@@ -27,6 +28,7 @@ KOCH_VERIFICATION = (
 MARGINS = (0.5, 1.0, 1.5)
 SEEDS = (42, 43, 44)
 POOLS = ((30000, 0), (30000, 2), (90000, 0))
+POOL_SCHEMES = ("30k", "30k_affine", "90k")
 POOL_LABELS = ("30k, no affine", "30k + 2 affine copies", "90k, no affine")
 POOL_STYLES = ((BLUE, "-", "o"), (ORANGE, "--", "s"), (TEAL, "-.", "^"))
 SEED_STYLES = ((BLUE, "o", "--"), (ORANGE, "s", "-."), (TEAL, "^", ":"))
@@ -83,7 +85,7 @@ def _one_shot_test(run: Run) -> float:
 
 
 def _run_summary(run: Run) -> dict:
-    """Read the run's budget, checkpoint and observed outcomes from archived files."""
+    """从配置与日志提取训练预算、最佳轮次和正式测试结果。"""
     training = run.config["training"]
     epochs = len(run.history)
     best_epoch = run.metrics.get("best_epoch")
@@ -92,6 +94,23 @@ def _run_summary(run: Run) -> dict:
         for row in run.history
         if row.get("train_pairs_per_second")
     ]
+    batches_per_epoch = _batches_per_epoch(run)
+    batches_to_best = None
+    if best_epoch:
+        batches_to_best = best_epoch * batches_per_epoch
+    median_seconds = None
+    total_seconds = None
+    if epochs:
+        median_seconds = _seconds_per_epoch(run)
+        total_seconds = sum(float(row["seconds"]) for row in run.history)
+    median_throughput = None
+    if throughput:
+        median_throughput = median(throughput)
+    validation_pct = None
+    test_pct = None
+    if run.metrics:
+        validation_pct = _one_shot_validation(run)
+        test_pct = _one_shot_test(run)
     summary = {
         "run": run.key,
         "seed": run.config["seed"],
@@ -102,15 +121,15 @@ def _run_summary(run: Run) -> dict:
         "train_pairs_per_epoch": training["train_pairs"],
         "affine_copies": training["affine_copies"],
         "effective_train_pairs_per_epoch": _effective_pairs(run),
-        "batches_per_epoch": _batches_per_epoch(run),
+        "batches_per_epoch": batches_per_epoch,
         "completed_epochs": epochs,
         "best_epoch": best_epoch,
-        "batches_to_best_epoch": best_epoch * _batches_per_epoch(run) if best_epoch else None,
-        "median_epoch_seconds": _seconds_per_epoch(run) if epochs else None,
-        "total_epoch_seconds": sum(float(row["seconds"]) for row in run.history) if epochs else None,
-        "median_train_pairs_per_second": median(throughput) if throughput else None,
-        "validation_one_shot_pct": _one_shot_validation(run) if run.metrics else None,
-        "test_one_shot_pct": _one_shot_test(run) if run.metrics else None,
+        "batches_to_best_epoch": batches_to_best,
+        "median_epoch_seconds": median_seconds,
+        "total_epoch_seconds": total_seconds,
+        "median_train_pairs_per_second": median_throughput,
+        "validation_one_shot_pct": validation_pct,
+        "test_one_shot_pct": test_pct,
         "test_correct": run.metrics.get("correct"),
         "test_trial_count": run.metrics.get("trial_count"),
         "sha256": run.split.get("sha256"),
@@ -126,12 +145,13 @@ def _run_summary(run: Run) -> dict:
             "test_pair_contrastive_loss": run.metrics.get("test_pair_contrastive_loss"),
         })
     else:
+        verification_pct = None
+        if run.metrics:
+            verification_pct = 100 * run.metrics["verification_accuracy"]
         summary.update({
             "score_l2_penalty": _score_l2(run),
             "momentum_update": run.environment.get("momentum_update"),
-            "test_verification_pct": (
-                100 * run.metrics["verification_accuracy"] if run.metrics else None
-            ),
+            "test_verification_pct": verification_pct,
             "test_verification_pair_count": run.metrics.get("verification_pairs"),
         })
     if run.metrics:
@@ -142,31 +162,41 @@ def _run_summary(run: Run) -> dict:
 
 
 def _task1_recipes(runs: list[Run]) -> list[tuple[str, Run, str, str]]:
-    """Order the verified Task 1 recipes by profile, then by training budget."""
+    """按输入尺寸与配对预算选择报告中对照的配方。"""
     recipes = []
     for run in runs:
-        if not run.metrics:
+        if not run.metrics or run.config.get("seed") != 42:
             continue
         base, copies = _pool(run)
-        if run.config["architecture"] == "spatial28":
+        architecture = run.config["architecture"]
+        if architecture == "spatial28" and base == 90000 and copies in {0, 8}:
             if copies:
                 order, label, color, line = 6, "28 px, 90k + 8 affine", ORANGE, "--"
             else:
                 order, label, color, line = 5, "28 px, 90k", BLUE, "-"
+        elif architecture != "paper105":
+            continue
         elif not run.config.get("amp"):
+            momentum = run.environment.get("momentum_update")
+            if (base, copies) != (90000, 0) or momentum == "parameter_update_velocity":
+                continue
             order, label, color, line = 4, "105 px, 90k (FP32, old SGD)", GREY, ":"
-        elif copies:
+        elif (base, copies) == (30000, 2):
             order, label, color, line = 2, "105 px, 30k + 2 affine", TEAL, "-."
-        elif base == 90000:
+        elif (base, copies) == (90000, 0):
             order, label, color, line = 3, "105 px, 90k (AMP)", BLUE, "-"
+        elif (base, copies) != (30000, 0):
+            continue
         elif _score_l2(run) > run.config["training"]["weight_decay"] / 2:
             order, label, color, line = 1, "105 px, 30k (higher L2)", ORANGE, "--"
         else:
             order, label, color, line = 0, "105 px, 30k (AMP)", PURPLE, "-"
         recipes.append((order, label, run, color, line))
-    return [(label, run, color, line) for _, label, run, color, line in sorted(
-        recipes, key=lambda recipe: (recipe[0], recipe[2].key),
-    )]
+    recipes.sort(key=lambda recipe: (recipe[0], recipe[2].key))
+    ordered = []
+    for _, label, run, color, line in recipes:
+        ordered.append((label, run, color, line))
+    return ordered
 
 
 def _task1_verification(recipes: list[tuple[str, Run, str, str]], output: Path) -> None:
@@ -255,7 +285,7 @@ def _task1_learning(recipes: list[tuple[str, Run, str, str]], output: Path) -> N
 
 
 def _task2_grid(runs: list[Run]) -> dict[tuple[tuple[int, int], int, float], Run]:
-    """Index the course grid by base pool, seed, and margin."""
+    """按配对池、种子和损失间隔为课程网格建立索引。"""
     result = {}
     for run in runs:
         config = run.config
@@ -267,6 +297,57 @@ def _task2_grid(runs: list[Run]) -> dict[tuple[tuple[int, int], int, float], Run
                 raise ValueError(f"Task 2 grid cell has multiple archives: {key}")
             result[key] = run
     return result
+
+
+def _apply_holm_correction(comparisons: list[dict], field: str) -> None:
+    """对同一检验的所有间隔对照执行 Holm 逐步校正。"""
+    ordered = sorted(comparisons, key=lambda result: result[field])
+    previous = 0.0
+    count = len(ordered)
+    for index, result in enumerate(ordered):
+        scaled = (count - index) * result[field]
+        adjusted = min(1.0, max(previous, scaled))
+        result[f"{field}_holm"] = adjusted
+        previous = adjusted
+
+
+def _repeat_margin_statistics(
+    grid: dict[tuple[tuple[int, int], int, float], Run],
+) -> tuple[dict[str, int], list[dict]]:
+    """从批次归档重算选距和固定欧氏距离的 27 项逐题对照。"""
+    fixed_counts = {}
+    comparisons = []
+    for pool, scheme in zip(POOLS, POOL_SCHEMES, strict=True):
+        for seed in SEEDS:
+            for margin in MARGINS:
+                run = grid[pool, seed, margin]
+                fixed_path = run.path / "fixed-euclidean" / "metrics.json"
+                fixed = read_json(fixed_path)
+                if fixed.get("distance_metric") != "euclidean":
+                    raise ValueError(f"缺少固定欧氏距离的测试结果：{fixed_path}")
+                fixed_counts[run.key] = fixed["correct"]
+            for margin_before, margin_after in combinations(MARGINS, 2):
+                baseline = grid[pool, seed, margin_before]
+                candidate = grid[pool, seed, margin_after]
+                result = compare_runs(baseline.path, candidate.path)
+                result["scheme"] = scheme
+                result["seed"] = seed
+                result["margin_before"] = margin_before
+                result["margin_after"] = margin_after
+                result["baseline"] = baseline.key
+                result["candidate"] = candidate.key
+                fixed = compare_runs(baseline.path / "fixed-euclidean", candidate.path / "fixed-euclidean")
+                result["fixed_euclidean"] = {
+                    "wrong_to_right": fixed["wrong_to_right"],
+                    "right_to_wrong": fixed["right_to_wrong"],
+                    "delta_correct": fixed["candidate_correct"] - fixed["baseline_correct"],
+                    "mcnemar_exact_p": fixed["mcnemar_exact_p"],
+                    "alphabet_permutation_p": fixed["alphabet_permutation_p"],
+                }
+                comparisons.append(result)
+    _apply_holm_correction(comparisons, "mcnemar_exact_p")
+    _apply_holm_correction(comparisons, "alphabet_permutation_p")
+    return fixed_counts, comparisons
 
 
 def _task2_grid_figure(grid: dict, output: Path) -> None:
@@ -455,7 +536,7 @@ def render(runs: dict[str, Run], output_dir: Path) -> dict:
         key=lambda run: run.config["seed"],
     )
     paper = next(
-        run for run in task2 if run.config["architecture"] == "paper105"
+        run for run in task2 if run.config["architecture"] == "paper105" and not run.config.get("amp")
         and run.config["seed"] == 42 and run.config["margin"] == 0.5 and _pool(run) == (30000, 0)
     )
     ablations = _task2_ablations(grid, cross_drawer, paper, output_dir)
@@ -466,6 +547,9 @@ def render(runs: dict[str, Run], output_dir: Path) -> dict:
         row["run"].removeprefix("runs/"): row["fixed_euclidean_correct"]
         for row in grid_statistics.get("archives", [])
     }
+    grid_pairwise_tests = grid_statistics.get("test_comparisons", [])
+    if not grid_statistics and any((run.path / "fixed-euclidean").is_dir() for run in grid.values()):
+        fixed_euclidean_counts, grid_pairwise_tests = _repeat_margin_statistics(grid)
     grid_summary = []
     for pool, label in zip(POOLS, POOL_LABELS, strict=True):
         for margin in MARGINS:
@@ -521,7 +605,7 @@ def render(runs: dict[str, Run], output_dir: Path) -> dict:
         },
         "task2": {
             "grid": grid_summary,
-            "grid_pairwise_tests": grid_statistics.get("test_comparisons", []),
+            "grid_pairwise_tests": grid_pairwise_tests,
             "cross_drawer_runs": [_run_summary(run) for run in cross_drawer],
             "fixed_euclidean_evaluation_only": [
                 {"run": run.key, "source": read_json(run.path / "source.json"),

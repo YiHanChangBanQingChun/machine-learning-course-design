@@ -9,36 +9,61 @@ from omniglot_learning.experiment.model import SpatialEncoder
 
 
 class EpisodeEvaluator:
+    """缓存固定题目涉及的图像索引，在每道题内独立排序。"""
+
     def __init__(self, episodes: list[Episode]) -> None:
+        """将各题图像编号转换为共享嵌入表的行号。"""
         self.episodes = episodes
-        indices = sorted({index for ep in episodes for index in (*ep.query_indices, *ep.support_indices)})
+        image_indices = set()
+        for episode in episodes:
+            image_indices.update(episode.query_indices)
+            image_indices.update(episode.support_indices)
+        indices = sorted(image_indices)
         self.indices = torch.tensor(indices)
         row_for = {index: row for row, index in enumerate(indices)}
-        self.queries = torch.tensor([[row_for[index] for index in ep.query_indices] for ep in episodes])
-        self.supports = torch.tensor([[row_for[index] for index in ep.support_indices] for ep in episodes])
-        self.targets = torch.tensor([ep.target_indices for ep in episodes])
+        query_rows = []
+        support_rows = []
+        target_rows = []
+        for episode in episodes:
+            query_rows.append([row_for[index] for index in episode.query_indices])
+            support_rows.append([row_for[index] for index in episode.support_indices])
+            target_rows.append(episode.target_indices)
+        self.queries = torch.tensor(query_rows)
+        self.supports = torch.tensor(support_rows)
+        self.targets = torch.tensor(target_rows)
 
     @torch.inference_mode()
     def scores(
         self, model: SpatialEncoder, images: torch.Tensor, views: str = "single",
     ) -> torch.Tensor:
+        """为固定候选打分，并按指定视图组合取平均。"""
         model.eval()
-        quarter_turns = range(4) if views.startswith("quarter") else range(1)
+        quarter_turns = range(1)
+        if views.startswith("quarter"):
+            quarter_turns = range(4)
         use_three_views = views in {"three", "quarter-three"}
-        scores = []
+        view_scores = []
         for turn in quarter_turns:
-            encoded = self._encode_images(model, images, turn, use_three_views)
-            scores.append(self._score_episodes(model, *encoded, images.device))
-        return torch.stack(scores).mean(0)
+            embeddings, patches = self._encode_images(model, images, turn, use_three_views)
+            scores = self._score_episodes(model, embeddings, patches, images.device)
+            view_scores.append(scores)
+        stacked_scores = torch.stack(view_scores)
+        mean_scores = stacked_scores.mean(dim=0)
+        return mean_scores
 
-    def _encode_images(self, model, images, turn, use_three_views):
+    def _encode_images(
+        self, model: SpatialEncoder, images: torch.Tensor, turn: int, use_three_views: bool,
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """将当前方向的图像编码一次，三视图模式在特征空间取平均。"""
         embeddings = []
         patches = []
         if use_three_views:
             angles = torch.tensor([0, -0.14, 0.14], device=images.device)
-            cos, sin = angles.cos(), angles.sin()
-            zero = torch.zeros_like(cos)
-            theta = torch.stack((cos, -sin, zero, sin, cos, zero), dim=-1).reshape(3, 2, 3)
+            cosine = angles.cos()
+            sine = angles.sin()
+            zero = torch.zeros_like(cosine)
+            coefficients = torch.stack((cosine, -sine, zero, sine, cosine, zero), dim=-1)
+            theta = coefficients.reshape(3, 2, 3)
         for indices in self.indices.split(128):
             batch = images[indices.to(images.device)]
             if turn:
@@ -49,56 +74,90 @@ class EpisodeEvaluator:
                 grid = F.affine_grid(transforms, repeats.shape, align_corners=False)
                 transformed = F.grid_sample(repeats, grid, align_corners=False)
                 encoded, local = model(transformed)
-                encoded = F.normalize(encoded.reshape(3, len(batch), -1).mean(0), dim=-1)
+                global_views = encoded.reshape(3, len(batch), -1)
+                encoded = F.normalize(global_views.mean(dim=0), dim=-1)
                 if local is not None:
-                    local = F.normalize(local.reshape(3, len(batch), *local.shape[1:]).mean(0), dim=-1)
+                    local_views = local.reshape(3, len(batch), *local.shape[1:])
+                    local = F.normalize(local_views.mean(dim=0), dim=-1)
             else:
                 encoded, local = model(batch)
             embeddings.append(encoded.cpu())
             if local is not None:
                 patches.append(local.cpu())
-        return torch.cat(embeddings), torch.cat(patches) if patches else None
+        all_embeddings = torch.cat(embeddings)
+        all_patches = None
+        if patches:
+            all_patches = torch.cat(patches)
+        return all_embeddings, all_patches
 
-    def _score_episodes(self, model, embeddings, patches, device):
-        scores = []
+    def _score_episodes(
+        self,
+        model: SpatialEncoder,
+        embeddings: torch.Tensor,
+        patches: torch.Tensor | None,
+        device: torch.device,
+    ) -> torch.Tensor:
+        """分组搬运查询和支持特征，限制局部两两比较的内存占用。"""
+        score_batches = []
         for start in range(0, len(self.episodes), 8):
             group = slice(start, start + 8)
-            queries, supports = self.queries[group], self.supports[group]
-            scores.append(model.similarities(
-                embeddings[queries].to(device), embeddings[supports].to(device),
-                patches[queries].to(device) if patches is not None else None,
-                patches[supports].to(device) if patches is not None else None,
-            ).cpu())
-        return torch.cat(scores)
+            queries = self.queries[group]
+            supports = self.supports[group]
+            query_features = embeddings[queries].to(device)
+            support_features = embeddings[supports].to(device)
+            query_patches = None
+            support_patches = None
+            if patches is not None:
+                query_patches = patches[queries].to(device)
+                support_patches = patches[supports].to(device)
+            scores = model.similarities(query_features, support_features, query_patches, support_patches)
+            score_batches.append(scores.cpu())
+        all_scores = torch.cat(score_batches)
+        return all_scores
 
     def summary(self, scores: torch.Tensor) -> dict:
+        """统计总体正确数、准确率和分字母表计数。"""
         correct = scores.argmax(dim=-1).eq(self.targets)
-        count, total = int(correct.sum()), correct.numel()
+        count = int(correct.sum())
+        total = correct.numel()
         rate = count / total
         by_alphabet = {}
         for episode, correct_in_run in zip(self.episodes, correct, strict=True):
             counts = by_alphabet.setdefault(episode.alphabet, {"correct": 0, "queries": 0})
             counts["correct"] += int(correct_in_run.sum())
             counts["queries"] += len(correct_in_run)
-        return {
+        interval = wilson_interval(count, total)
+        summary = {
             "correct": count, "queries": total, "accuracy": rate,
-            "wilson_95_query_level": wilson_interval(count, total),
+            "wilson_95_query_level": interval,
             "by_alphabet": by_alphabet,
         }
+        return summary
 
     def predictions(self, corpus: Corpus, scores: torch.Tensor) -> dict:
+        """按固定题库顺序记录图像、候选分数和预测位置。"""
         trials = []
         for episode, run_scores in zip(self.episodes, scores.tolist(), strict=True):
             support_paths = [corpus.relative_paths[index] for index in episode.support_indices]
             for query, target, similarities in zip(episode.query_indices, episode.target_indices, run_scores, strict=True):
                 predicted = max(range(len(similarities)), key=similarities.__getitem__)
-                trials.append({
-                    "run": episode.run, "alphabet": episode.alphabet,
-                    "query_drawer": episode.query_drawer, "support_drawer": episode.support_drawer,
-                    "query_path": corpus.relative_paths[query], "support_paths": support_paths,
-                    "support_indices": episode.support_indices, "support_classes": episode.support_class_names,
-                    "target_index": target, "predicted_index": predicted,
-                    "target": target, "prediction": predicted, "correct": predicted == target,
-                    "distances": [1.0 - score for score in similarities],
-                })
-        return {"trials": trials}
+                distances = [1.0 - score for score in similarities]
+                trial = {
+                    "run": episode.run,
+                    "alphabet": episode.alphabet,
+                    "query_drawer": episode.query_drawer,
+                    "support_drawer": episode.support_drawer,
+                    "query_path": corpus.relative_paths[query],
+                    "support_paths": support_paths,
+                    "support_indices": episode.support_indices,
+                    "support_classes": episode.support_class_names,
+                    "target_index": target,
+                    "predicted_index": predicted,
+                    "target": target,
+                    "prediction": predicted,
+                    "correct": predicted == target,
+                    "distances": distances,
+                }
+                trials.append(trial)
+        predictions = {"trials": trials}
+        return predictions

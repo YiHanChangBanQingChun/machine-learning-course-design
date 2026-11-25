@@ -3,22 +3,9 @@
 set -e -o pipefail
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
-project_root="$(cd "$script_dir/.." && pwd)"
 config_dir="$script_dir/script-cfg"
-cd "$project_root"
-
-default_python="$HOME/miniconda3/envs/omniglot/bin/python"
-if [ ! -x "$default_python" ]; then
-    default_python=python
-fi
-experiment_python="${OMNIGLOT_PYTHON:-$default_python}"
-if ! command -v "$experiment_python" >/dev/null; then
-    printf '找不到 Omniglot 的 Python %s\n' "$experiment_python" >&2
-    exit 1
-fi
-
-unset PYTHONHOME
-export PYTHONPATH="$project_root/src"
+source "$script_dir/experiment_lib.sh"
+init_experiment_environment
 
 # 已完成的 30k 训练归档。以它们的验证结果参与选优。
 run_dirs=(
@@ -37,7 +24,7 @@ train_group() {
     local run_dir
     for margin in 0.5 1.0 1.5; do
         printf '\n开始训练  %s  margin=%s\n' "$(basename "$config_path")" "$margin"
-        "$experiment_python" -u -m omniglot_learning.task2.cli \
+        run_omniglot task2 \
             --config "$config_path" --margin "$margin" train 2>&1 | tee "$train_log"
         run_dir="$(sed -n 's/^run_dir=//p' "$train_log")"
         if [ -z "$run_dir" ] || [ ! -f "$run_dir/validation.json" ]; then
@@ -45,10 +32,10 @@ train_group() {
             exit 1
         fi
         printf '\n开始测试  %s\n' "$run_dir"
-        "$experiment_python" -u -m omniglot_learning.task2.cli \
+        run_omniglot task2 \
             --config "$config_path" --margin "$margin" --run-dir "$run_dir" evaluate
         printf '\n开始制图  %s\n' "$run_dir"
-        "$experiment_python" -u -m omniglot_learning.task2.cli \
+        run_omniglot task2 \
             --config "$config_path" --margin "$margin" --run-dir "$run_dir" figures
         run_dirs+=("$run_dir")
     done

@@ -3,6 +3,7 @@
 import csv
 from dataclasses import dataclass
 import json
+from os import walk
 from pathlib import Path
 from statistics import median
 
@@ -39,10 +40,15 @@ class Run:
 
 def load_runs(runs_dir: Path) -> dict[str, Run]:
     """递归加载训练归档和仅含复评指标的归档，按相对路径排序。"""
-    directories = set()
-    for file_name in ("config.json", "metrics.json", "history.csv"):
-        for file in runs_dir.rglob(file_name):
-            directories.add(file.parent)
+    directories = []
+    markers = {"config.json", "metrics.json", "history.csv"}
+    for folder, subdirectories, filenames in walk(runs_dir):
+        directory = Path(folder)
+        # 新批次由 --runs-dir 单独选择，避免混入历史报告、形成重复试验。
+        if directory == runs_dir and "reproduction" in subdirectories:
+            subdirectories.remove("reproduction")
+        if markers.intersection(filenames):
+            directories.append(directory)
     if not directories:
         raise ValueError(f"未在 {runs_dir} 找到运行归档")
 

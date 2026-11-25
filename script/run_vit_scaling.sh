@@ -11,7 +11,6 @@ usage() {
 }
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
-project_root="$(cd "$script_dir/.." && pwd)"
 baseline_run="runs/task-t/transformer_conv_mean_pool-translation/closed-set_20261121-235025"
 evaluate_winner=false
 while [ "$#" -gt 0 ]; do
@@ -40,20 +39,8 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
-cd "$project_root"
-default_python="$HOME/miniconda3/envs/omniglot/bin/python"
-if [ ! -x "$default_python" ]; then
-    default_python=python
-fi
-experiment_python="${OMNIGLOT_PYTHON:-$default_python}"
-if ! command -v "$experiment_python" >/dev/null; then
-    printf '找不到 Omniglot 的 Python %s\n' "$experiment_python" >&2
-    exit 1
-fi
-
-# 从当前项目加载源码，四组均使用已有的 ±1 像素训练平移方案。
-unset PYTHONHOME
-export PYTHONPATH="$project_root/src"
+source "$script_dir/experiment_lib.sh"
+init_experiment_environment
 config_dir="configs/task-t"
 configs=(
     "$config_dir/transformer_conv_mean_pool.toml"
@@ -64,7 +51,7 @@ configs=(
 changes=("" architecture training_budget architecture)
 
 run_vit() {
-    "$experiment_python" -u -m omniglot_learning.task_t.cli "$@"
+    run_omniglot task-t "$@"
 }
 
 # 起跑前检查已有基线、延长训练所需检查点和三份候选配置。
@@ -109,25 +96,11 @@ for config_name, allowed in zip(sys.argv[3:], allowed_changes, strict=True):
             raise SystemExit(f"候选配置存在非预期差异：{config_name}，{name}")
 PY
 
-train_log="$(mktemp "${TMPDIR:-/tmp}/omniglot-vit-scaling.XXXXXX")"
-trap 'rm -f "$train_log"' EXIT
-
 train_variant() {
     local config_path="$1"
     shift
-    local run_dir
-
     printf '\n开始训练  %s\n' "$config_path" >&2
-    # 逐轮输出保留在终端，验证只取本次训练打印的目录。
-    if ! run_vit --config "$config_path" --recipe translation train "$@" 2>&1 | tee "$train_log" >&2; then
-        return 1
-    fi
-    run_dir="$(sed -n 's/^run_dir=//p' "$train_log")"
-    if [ -z "$run_dir" ] || [[ "$run_dir" == *$'\n'* ]] || [ ! -f "$run_dir/validation.json" ]; then
-        printf '无法确认本次训练的唯一验证归档 %s\n' "$run_dir" >&2
-        return 1
-    fi
-    printf '%s\n' "$run_dir"
+    capture_training_directory task-t --config "$config_path" --recipe translation train "$@"
 }
 
 run_dirs=("$baseline_run")

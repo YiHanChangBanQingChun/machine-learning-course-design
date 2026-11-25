@@ -6,7 +6,12 @@ import json
 from pathlib import Path
 import sys
 
-from ..common.run_paths import create_run_directory, latest_run_directory
+from ..common.cli_options import (
+    add_execution_options,
+    check_run_options,
+    execution_overrides,
+    resolve_run_directory,
+)
 from ..common.runtime import select_device
 from .config import load_triplet_config, validate_margin
 from .experiment import TripletExperiment
@@ -14,18 +19,17 @@ from .experiment import TripletExperiment
 PROFILE_CONFIGS = {"course": "configs/task3/course.toml", "paper": "configs/task3/paper.toml"}
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     """定义两个输入尺寸的入口和各实验阶段的参数。
 
     Returns:
         argparse.ArgumentParser: 管理任务 3 配置、间隔覆盖及各运行阶段的解析器。
     """
-    parser = argparse.ArgumentParser(description="Omniglot 任务 3：三元组损失与最近邻识别")
+    parser = argparse.ArgumentParser(prog=prog, description="Omniglot 任务 3：三元组损失与最近邻识别")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--profile", choices=PROFILE_CONFIGS, help="课程 28×28 或原尺寸 105×105，默认 course")
     source.add_argument("--config", type=Path, help="自定义任务 3 TOML")
-    parser.add_argument("--project-root", type=Path, default=Path.cwd(), help="数据和运行目录的相对路径基准")
-    parser.add_argument("--run-dir", type=Path, help="指定已有实验目录，省略时选择同一配置的最新运行")
+    add_execution_options(parser)
     parser.add_argument("--margin", type=float, help="覆盖三元组损失的平方距离间隔，范围为 (0, 4)")
     parser.add_argument("--amp", action="store_true", help="CUDA FP16 混合精度训练，使用独立的 -amp 运行目录")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -38,19 +42,15 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None, *, prog: str | None = None) -> None:
     """核对配置与运行目录，并执行指定的任务 3 阶段。
 
     Args:
         argv (list[str] | None): 命令行参数。为 None 时读取当前进程的参数。
     """
-    parser = build_parser()
+    parser = build_parser(prog)
     arguments = parser.parse_args(argv)
-    new_training = False
-    if arguments.command == "train":
-        new_training = not arguments.resume
-    if new_training and arguments.run_dir is not None:
-        parser.error("新训练自动创建运行目录，指定已有运行续训时请使用 train --resume")
+    new_training = check_run_options(parser, arguments)
 
     project_root = arguments.project_root.resolve()
     config_path = arguments.config
@@ -59,6 +59,7 @@ def main(argv: list[str] | None = None) -> None:
         config_path = Path(PROFILE_CONFIGS[profile])
     try:
         config = load_triplet_config(project_root / config_path, project_root)
+        config = replace(config, **execution_overrides(arguments))
         if arguments.margin is not None:
             validate_margin(arguments.margin)
             config = replace(config, margin=arguments.margin)
@@ -86,14 +87,7 @@ def main(argv: list[str] | None = None) -> None:
         run_directory = run_directory.with_name(f"{run_directory.name}-margin-{config.margin!r}")
     if config.amp:
         run_directory = run_directory.with_name(f"{run_directory.name}-amp")
-    if arguments.run_dir is not None:
-        run_directory = (project_root / arguments.run_dir).resolve()
-        if not run_directory.is_dir():
-            parser.error(f"找不到指定的运行目录：{run_directory}")
-    elif new_training:
-        run_directory = create_run_directory(run_directory)
-    elif arguments.command != "inspect":
-        run_directory = latest_run_directory(run_directory)
+    run_directory = resolve_run_directory(parser, arguments, project_root, run_directory, new_training)
 
     if arguments.command == "figures":
         from .figures import render_figures

@@ -15,16 +15,33 @@ from .style import BLUE, GREEN, GREY, INK, ORANGE, WIDTH, save_figure
 
 
 MAIN_RUNS = {
-    "Task 1": "task1_course_90k_20261119-000245",
-    "Task 2": "task2_course_90k-margin-1.5_20261121-090927",
-    "Task 3 B": "task3_course_seed42_epoch_random-margin-0.5_20261122-215107",
-    "Task 4-I": "task4/course-wd-5e-4/one-shot_20261121-133119",
-    "Task 4-II": "task4/course-wd-5e-4/closed-set_20261121-133337",
+    "Task 1": ("task1_course_90k_20261119-000245", "task1/course-90k"),
+    "Task 2": ("task2_course_90k-margin-1.5_20261121-090927", "task2/90k-seed42-margin-1.5"),
+    "Task 3 B": ("task3_course_seed42_epoch_random-margin-0.5_20261122-215107", "task3/epoch_random-seed42-margin-0.5"),
+    "Task 4-I": ("task4/course-wd-5e-4/one-shot_20261121-133119", "task4/one-shot-seed42-wd-5e-4"),
+    "Task 4-II": ("task4/course-wd-5e-4/closed-set_20261121-133337", "task4/closed-set-seed42-wd-5e-4"),
 }
-T3_FIXED_42 = "task3_course-margin-0.5_20261120-191406"
-T3_FIXED_43 = "task3_course_seed43-margin-0.5_20261121-112718"
-T3_RANDOM_43 = "task3_course_seed43_epoch_random-margin-0.5_20261122-221922"
-T2_43 = "course-seed-repeat/task2-seed43-90k/model-margin-1.5_20261123-091028"
+PAIRED_RUNS = {
+    (42, "A"): ("task3_course-margin-0.5_20261120-191406", "task3/fixed-seed42-margin-0.5"),
+    (42, "B"): MAIN_RUNS["Task 3 B"],
+    (43, "A"): ("task3_course_seed43-margin-0.5_20261121-112718", "task3/fixed-seed43-margin-0.5"),
+    (43, "B"): ("task3_course_seed43_epoch_random-margin-0.5_20261122-221922", "task3/epoch_random-seed43-margin-0.5"),
+}
+T2_43 = ("course-seed-repeat/task2-seed43-90k/model-margin-1.5_20261123-091028", "task2/90k-seed43-margin-1.5")
+
+
+def _find_report_run(runs: dict[str, Run], historical_key: str, batch_job: str) -> Run:
+    """为主表和逐题对照选择已归档的报告组，或独立批次中的对应组。"""
+    if historical_key in runs:
+        return runs[historical_key]
+    matches = []
+    for run in runs.values():
+        if Path(run.key).parent.as_posix() == batch_job and run.metrics and run.history:
+            matches.append(run)
+    if len(matches) != 1:
+        raise ValueError(f"需要一份已完成的归档：{historical_key} 或批次组 {batch_job}，找到 {len(matches)} 份")
+    selected = matches[0]
+    return selected
 
 
 def describe_dataset(data_dir: Path) -> dict:
@@ -133,8 +150,7 @@ def plot_main_comparison(runs: dict[str, Run], output_dir: Path) -> list[dict]:
         1, 2, figsize=(WIDTH, 3.05), width_ratios=(1, 1.2), layout="constrained",
     )
     results = []
-    for index, (label, key) in enumerate(MAIN_RUNS.items()):
-        run = runs[key]
+    for index, (label, run) in enumerate(runs.items()):
         metrics = run.metrics
         count = metrics["correct"]
         total = metrics["trial_count"]
@@ -147,7 +163,7 @@ def plot_main_comparison(runs: dict[str, Run], output_dir: Path) -> list[dict]:
         best_minutes = sum(epoch_times[:best_epoch]) / 60
         total_minutes = sum(epoch_times) / 60
         result = {
-            "label": label, "archive": key, "test_correct": count, "test_count": total,
+            "label": label, "archive": run.key, "test_correct": count, "test_count": total,
             "validation_accuracy": metrics.get("validation_one_shot_accuracy", metrics.get("validation_accuracy")),
             "test_accuracy": count / total, "wilson_95": list(bounds),
             "best_epoch": best_epoch, "epochs": len(epoch_times),
@@ -165,7 +181,7 @@ def plot_main_comparison(runs: dict[str, Run], output_dir: Path) -> list[dict]:
         time_axis.plot(total_minutes, index, "s", color=ORANGE, markersize=5,
                        label="Training stopped" if index == 0 else None)
 
-    labels = list(MAIN_RUNS)
+    labels = list(runs)
     accuracy_axis.set_yticks(range(4), labels[:4])
     accuracy_axis.set_ylim(3.55, -0.55)
     accuracy_axis.set_xlim(54, 96)
@@ -186,14 +202,8 @@ def plot_main_comparison(runs: dict[str, Run], output_dir: Path) -> list[dict]:
     return results
 
 
-def plot_paired_results(runs: dict[str, Run], output_dir: Path) -> list[dict]:
+def plot_paired_results(rows: list[tuple[int, str, Run, Run]], output_dir: Path) -> list[dict]:
     """核对测试身份后，画出任务 2 到任务 3 的逐题变化及分字母表差异。"""
-    rows = [
-        ("42", "A", MAIN_RUNS["Task 2"], T3_FIXED_42),
-        ("42", "B", MAIN_RUNS["Task 2"], MAIN_RUNS["Task 3 B"]),
-        ("43", "A", T2_43, T3_FIXED_43),
-        ("43", "B", T2_43, T3_RANDOM_43),
-    ]
     figure, (changes, heatmap) = plt.subplots(
         2, 1, figsize=(WIDTH, 4.45), height_ratios=(1.12, 1), layout="constrained",
     )
@@ -202,11 +212,11 @@ def plot_paired_results(runs: dict[str, Run], output_dir: Path) -> list[dict]:
     deltas = []
     alphabet_names = []
     for row_number, (seed, sampling, baseline, candidate) in enumerate(rows):
-        stats = compare_runs(runs[baseline].path, runs[candidate].path)
-        stats["seed"] = int(seed)
+        stats = compare_runs(baseline.path, candidate.path)
+        stats["seed"] = seed
         stats["task3_sampling"] = sampling
-        stats["baseline"] = baseline
-        stats["candidate"] = candidate
+        stats["baseline"] = baseline.key
+        stats["candidate"] = candidate.key
         comparisons.append(stats)
         alphabet_names = list(stats["delta_correct_by_alphabet"])
         deltas.append(list(stats["delta_correct_by_alphabet"].values()))
@@ -251,8 +261,8 @@ def plot_paired_results(runs: dict[str, Run], output_dir: Path) -> list[dict]:
 
 def render_error_examples(runs: dict[str, Run], data_dir: Path, output_dir: Path) -> list[dict]:
     """用原始 PNG 展示改对、改错及共同错误各一题，按测试顺序选例。"""
-    trials_task2 = runs[MAIN_RUNS["Task 2"]].read_predictions()["trials"]
-    trials_task3 = runs[MAIN_RUNS["Task 3 B"]].read_predictions()["trials"]
+    trials_task2 = runs["Task 2"].read_predictions()["trials"]
+    trials_task3 = runs["Task 3 B"].read_predictions()["trials"]
     episode_file = files("omniglot_learning.common").joinpath("lake_test_episodes.json")
     episode_data = json.loads(episode_file.read_text(encoding="utf-8"))
     episodes = {}
@@ -271,6 +281,12 @@ def render_error_examples(runs: dict[str, Run], data_dir: Path, output_dir: Path
         counts = Counter()
         for trial2, _ in matching:
             counts[trial2["alphabet"]] += 1
+        if not counts:
+            # 新训练可能没有某类逐题变化，图中直接标明该类计数为零。
+            for axis in axes[row]:
+                axis.axis("off")
+            axes[row, 1].text(0.5, 0.5, f"{status} · 0 queries", ha="center")
+            continue
         alphabet = counts.most_common(1)[0][0]
         trial2, trial3 = next(pair for pair in matching if pair[0]["alphabet"] == alphabet)
         episode = episodes[trial2["run"]]
@@ -311,11 +327,19 @@ def render_error_examples(runs: dict[str, Run], data_dir: Path, output_dir: Path
 def render(runs: dict[str, Run], data_dir: Path, output_dir: Path) -> dict:
     """生成主结果与代表错例，并返回可审计的原始计数。"""
     dataset = describe_dataset(data_dir)
+    main_runs = {}
+    for label, keys in MAIN_RUNS.items():
+        main_runs[label] = _find_report_run(runs, *keys)
+    baselines = {42: main_runs["Task 2"], 43: _find_report_run(runs, *T2_43)}
+    paired = []
+    for (seed, sampling), keys in PAIRED_RUNS.items():
+        candidate = _find_report_run(runs, *keys)
+        paired.append((seed, sampling, baselines[seed], candidate))
     return_value = {
         "dataset": dataset,
-        "splits": plot_protocols(runs[MAIN_RUNS["Task 4-I"]], runs[MAIN_RUNS["Task 4-II"]], dataset, output_dir),
-        "main_runs": plot_main_comparison(runs, output_dir),
-        "paired_task2_task3": plot_paired_results(runs, output_dir),
-        "glyph_cases": render_error_examples(runs, data_dir, output_dir),
+        "splits": plot_protocols(main_runs["Task 4-I"], main_runs["Task 4-II"], dataset, output_dir),
+        "main_runs": plot_main_comparison(main_runs, output_dir),
+        "paired_task2_task3": plot_paired_results(paired, output_dir),
+        "glyph_cases": render_error_examples(main_runs, data_dir, output_dir),
     }
     return return_value

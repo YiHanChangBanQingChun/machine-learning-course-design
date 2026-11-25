@@ -39,8 +39,12 @@ def _read_cnn_runs(runs: dict[str, Run]) -> dict[tuple[str, int, float], Run]:
             raise ValueError(f"任务 4 存在重复的 CNN 对照归档：{key}")
         groups[key] = run
     for protocol in ("one-shot", "closed-set"):
-        cohort = [groups[(protocol, seed, decay)] for seed in SEEDS for decay in WEIGHT_DECAYS]
-        if len({run.split["sha256"] for run in cohort}) != 1:
+        fingerprints = set()
+        for seed in SEEDS:
+            for decay in WEIGHT_DECAYS:
+                run = groups[protocol, seed, decay]
+                fingerprints.add(run.split["sha256"])
+        if len(fingerprints) != 1:
             raise ValueError(f"任务 4 的 {protocol} 对照归档使用了不同划分")
     return groups
 

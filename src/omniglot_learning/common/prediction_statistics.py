@@ -16,7 +16,9 @@ def wilson_interval(correct: int, total: int) -> tuple[float, float]:
     center = (proportion + z_squared / (2 * total)) / denominator
     variance = proportion * (1 - proportion) / total
     half_width = z * math.sqrt(variance + z_squared / (4 * total * total)) / denominator
-    return max(0.0, center - half_width), min(1.0, center + half_width)
+    lower = max(0.0, center - half_width)
+    upper = min(1.0, center + half_width)
+    return lower, upper
 
 
 def exact_mcnemar(gains: int, losses: int) -> tuple[float | None, float]:
@@ -27,7 +29,8 @@ def exact_mcnemar(gains: int, losses: int) -> tuple[float | None, float]:
     denominator = 2 ** discordant
     p_value = min(1.0, numerator / denominator)
     if p_value > 0:
-        return p_value, math.log10(p_value)
+        log10_p = math.log10(p_value)
+        return p_value, log10_p
     # 闭集样本较多时，极小 p 值可能超过浮点数表示范围，保留它的数量级。
     log10_p = math.log10(numerator) - discordant * math.log10(2)
     return None, log10_p
@@ -48,7 +51,9 @@ def alphabet_permutation(deltas: list[int]) -> float:
             updated[total - delta] += count
         frequencies = updated
     tail = sum(count for total, count in frequencies.items() if abs(total) >= observed)
-    return tail / (2 ** len(deltas))
+    sign_combinations = 2 ** len(deltas)
+    p_value = tail / sign_combinations
+    return p_value
 
 
 def read_trials(run_dir: Path) -> tuple[str, list[tuple[tuple, str, bool]]]:
@@ -60,13 +65,18 @@ def read_trials(run_dir: Path) -> tuple[str, list[tuple[tuple, str, bool]]]:
     if len(trials) != metrics["trial_count"] or not trials:
         raise ValueError(f"测试条数与指标记录不符：{run_dir}")
 
-    protocol = "closed-set" if "image_path" in trials[0] else "one-shot"
+    closed_set = "image_path" in trials[0]
+    protocol = "one-shot"
+    accuracy_key = "one_shot_accuracy"
+    if closed_set:
+        protocol = "closed-set"
+        accuracy_key = "accuracy"
     results = []
     image_paths = set()
     for trial in trials:
         target = trial["target"]
         prediction = trial["prediction"]
-        if protocol == "closed-set":
+        if closed_set:
             image_path = trial["image_path"]
             alphabet = trial["target_class"].split("/", 1)[0]
             identity = (image_path, target, trial["target_class"])
@@ -95,7 +105,6 @@ def read_trials(run_dir: Path) -> tuple[str, list[tuple[tuple, str, bool]]]:
         results.append((identity, alphabet, correct))
 
     correct = sum(trial[2] for trial in results)
-    accuracy_key = "accuracy" if protocol == "closed-set" else "one_shot_accuracy"
     if correct != metrics["correct"] or not math.isclose(correct / len(results), metrics[accuracy_key]):
         raise ValueError(f"逐题答对数或准确率与汇总记录不符：{run_dir}")
     return protocol, results
@@ -124,18 +133,24 @@ def compare_runs(baseline: Path, candidate: Path) -> dict:
     base_correct = sum(trial[2] for trial in base_trials)
     new_correct = sum(trial[2] for trial in new_trials)
     mcnemar_p, mcnemar_log10_p = exact_mcnemar(gains, losses)
-    return {
+    baseline_interval = wilson_interval(base_correct, total)
+    candidate_interval = wilson_interval(new_correct, total)
+    delta_percentage_points = 100 * (gains - losses) / total
+    alphabet_p = alphabet_permutation(list(deltas.values()))
+    sorted_deltas = dict(sorted(deltas.items()))
+    comparison = {
         "protocol": base_protocol,
         "total": total,
         "baseline_correct": base_correct,
         "candidate_correct": new_correct,
-        "baseline_wilson_95": wilson_interval(base_correct, total),
-        "candidate_wilson_95": wilson_interval(new_correct, total),
-        "delta_percentage_points": 100 * (gains - losses) / total,
+        "baseline_wilson_95": baseline_interval,
+        "candidate_wilson_95": candidate_interval,
+        "delta_percentage_points": delta_percentage_points,
         "wrong_to_right": gains,
         "right_to_wrong": losses,
         "mcnemar_exact_p": mcnemar_p,
         "mcnemar_exact_log10_p": mcnemar_log10_p,
-        "alphabet_permutation_p": alphabet_permutation(list(deltas.values())),
-        "delta_correct_by_alphabet": dict(sorted(deltas.items())),
+        "alphabet_permutation_p": alphabet_p,
+        "delta_correct_by_alphabet": sorted_deltas,
     }
+    return comparison

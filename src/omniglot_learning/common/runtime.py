@@ -19,10 +19,12 @@ class BatchSettings(Protocol):
 
     @property
     def batch_size(self) -> int:
+        """每个小批次读取的样本数。"""
         ...
 
     @property
     def num_workers(self) -> int:
+        """并行读取样本的工作进程数。"""
         ...
 
 
@@ -31,22 +33,27 @@ class SGDScheduleSettings(Protocol):
 
     @property
     def learning_rate(self) -> float:
+        """初始 SGD 学习率。"""
         ...
 
     @property
     def learning_rate_decay(self) -> float:
+        """每轮应用的学习率乘数。"""
         ...
 
     @property
     def initial_momentum(self) -> float:
+        """首轮采用的 SGD 动量。"""
         ...
 
     @property
     def maximum_momentum(self) -> float:
+        """爬升结束后维持的动量上限。"""
         ...
 
     @property
     def momentum_ramp_epochs(self) -> int:
+        """动量升至上限所需的轮次。"""
         ...
 
 

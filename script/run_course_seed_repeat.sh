@@ -2,17 +2,9 @@
 # 补齐课程版种子对照，每组依次训练、正式测试和制图。
 set -euo pipefail
 
-project_root="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$project_root"
-default_python="$HOME/miniconda3/envs/omniglot/bin/python"
-if [ ! -x "$default_python" ]; then
-    default_python=python
-fi
-experiment_python="${OMNIGLOT_PYTHON:-$default_python}"
-
-unset PYTHONHOME
-export PYTHONPATH="$project_root/src"
-export MPLBACKEND=Agg
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+source "$script_dir/experiment_lib.sh"
+init_experiment_environment
 
 mode="${1:-}"
 case "$mode" in
@@ -46,7 +38,6 @@ run_one() {
     local job_dir="$batch_dir/$job_name"
     local config_path="$job_dir/config.toml"
     local run_dir=''
-    local module="omniglot_learning.$task.cli"
     mkdir -p "$job_dir"
     sed \
         -e "s|^run_dir = .*|run_dir = \"$job_dir/model\"|" \
@@ -55,7 +46,7 @@ run_one() {
         "$template" > "$config_path"
 
     if [ -f "$job_dir/train.log" ]; then
-        run_dir="$(sed -n 's/^run_dir=//p' "$job_dir/train.log" | tail -n 1)"
+        run_dir="$(last_training_directory "$job_dir/train.log")"
     fi
     if [ -f "$job_dir/complete" ]; then
         test -s "$run_dir/metrics.json"
@@ -68,19 +59,19 @@ run_one() {
     printf '\n开始  %s  seed=%s\n' "$job_name" "$seed"
     if [ -n "$run_dir" ] && [ -f "$run_dir/checkpoint.pt" ]; then
         # 已达到停止条件的检查点在 resume 时会立即返回。
-        "$experiment_python" -u -m "$module" --config "$config_path" "$@" \
+        run_omniglot "$task" --config "$config_path" "$@" \
             --run-dir "$run_dir" train --resume 2>&1 | tee -a "$job_dir/train.log"
     else
-        "$experiment_python" -u -m "$module" --config "$config_path" "$@" \
+        run_omniglot "$task" --config "$config_path" "$@" \
             train 2>&1 | tee -a "$job_dir/train.log"
     fi
-    run_dir="$(sed -n 's/^run_dir=//p' "$job_dir/train.log" | tail -n 1)"
+    run_dir="$(last_training_directory "$job_dir/train.log")"
     test -n "$run_dir"
     test -s "$run_dir/validation.json"
 
-    "$experiment_python" -u -m "$module" --config "$config_path" "$@" \
+    run_omniglot "$task" --config "$config_path" "$@" \
         --run-dir "$run_dir" evaluate 2>&1 | tee "$job_dir/evaluate.log"
-    "$experiment_python" -u -m "$module" --config "$config_path" "$@" \
+    run_omniglot "$task" --config "$config_path" "$@" \
         --run-dir "$run_dir" figures 2>&1 | tee "$job_dir/figures.log"
     touch "$job_dir/complete"
 }

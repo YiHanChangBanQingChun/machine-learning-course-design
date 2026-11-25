@@ -1,6 +1,6 @@
 # Omniglot 同字母表 20-way 1-shot 实验
 
-这个实验沿用任务 1 的公开版 Omniglot 划分。训练集为 30 个背景字母表、964 类、每类 12 个书写编号，共 11,568 张。验证和测试各保留 10 个字母表及每类 4 个书写编号。正式测试沿用 Lake 的 `all_runs.zip` 清单，共 20 组，每组独立分类 20 张查询图，所有候选与查询属于同一字母表。每个候选类别只提供一张真实支持图。Koch 等（2015）表 2 的对照是 92.0%。Koch 给出了划分规模与出题规则，当前项目使用公开数据目录和 Lake 固定清单，论文训练清单和逐题预测不可得。[Koch 原文](../../../docs/oneshot1.pdf) · [Lake 官方项目](https://github.com/brendenlake/omniglot)
+这个实验沿用任务 1 的公开版 Omniglot 划分。训练集为 30 个背景字母表、964 类、每类 12 个书写编号，共 11,568 张。验证和测试各保留 10 个字母表及每类 4 个书写编号。正式测试沿用 Lake 的 `all_runs.zip` 清单，共 20 组，每组独立分类 20 张查询图，所有候选与查询属于同一字母表。每个候选类别只提供一张真实支持图。Koch 等（2015）表 2 的对照是 92.0%。Koch 给出了划分规模与出题规则，当前项目使用公开数据目录和 Lake 固定清单，论文训练清单和逐题预测不可得。[Koch 原文](https://www.cs.toronto.edu/~zemel/documents/oneshot1.pdf) · [Lake 官方项目](https://github.com/brendenlake/omniglot)
 
 ## 选模与结题条件
 
@@ -21,18 +21,20 @@
 
 在仓库根目录用安装了项目依赖的 Python 执行。已有运行直接评估可以逐题复核归档。需要断点续跑时使用原运行路径和 `train --resume`，命令从该目录的配置和 `last.pt` 恢复。
 
+批量复跑三组训练及已锁定的评估协议使用 `bash script/run_experiments.sh experiment`。归档位置和设备设置见[批量复现](../../../README.md#批量复现)。
+
 ```bash
 # 复核已经归档的正式试验
-python -m omniglot_learning.experiment.cli evaluate --device cpu --split test \
-  --views quarter --run runs/experiment/02-local-rotations-seed42
+omniglot experiment evaluate --device cpu --split test \
+  --views quarter --run-dir runs/experiment/02-local-rotations-seed42
 
 # 用同一配方训练到新目录
-python -m omniglot_learning.experiment.cli train --device mps \
-  --run runs/experiment/02-local-rotations-seed42-repeat --seed 42 \
+omniglot experiment train --device mps \
+  --run-dir runs/experiment/02-local-rotations-seed42-repeat --seed 42 \
   --image-size 40 --local-weight 0.55 --quarter-turns \
   --queries 2 --steps 100 --epochs 40 --patience 12
 ```
 
-最佳权重是 `best.pt`，末轮恢复状态是 `last.pt`。正式测试通过 `metrics.json` 和 `predictions.json` 归档。再次以锁定的四直角设置运行测试时，程序会核对 400 道题的预测位置。
+最佳权重是 `best.pt`，末轮恢复状态是 `last.pt`。正式测试通过 `metrics.json` 和 `predictions.json` 归档。再次以锁定的四直角设置运行测试时，程序会核对 400 道题的预测位置。正式结果归档后，可用 `evaluate --split test --views single --diagnostic-dir 目录` 单独保存诊断。
 
 具体运行及结果见 [实验记录](EXPERIMENTS.md)。

@@ -6,7 +6,12 @@ import json
 from pathlib import Path
 import sys
 
-from ..common.run_paths import create_run_directory, latest_run_directory
+from ..common.cli_options import (
+    add_execution_options,
+    check_run_options,
+    execution_overrides,
+    resolve_run_directory,
+)
 from ..common.runtime import select_device
 from .config import PROTOCOLS, load_classification_config
 from .experiment import ClassificationExperiment
@@ -15,19 +20,18 @@ from .experiment import ClassificationExperiment
 PROFILE_CONFIGS = {"course": "configs/task4/course.toml", "paper": "configs/task4/paper.toml"}
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     """定义输入尺寸、数据划分及实验各阶段的命令。
 
     Returns:
         argparse.ArgumentParser: 支持课程／论文配置、两种划分以及训练和评估阶段的解析器。
     """
-    parser = argparse.ArgumentParser(description="Omniglot 任务 4：常规分类网络")
+    parser = argparse.ArgumentParser(prog=prog, description="Omniglot 任务 4：常规分类网络")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--profile", choices=PROFILE_CONFIGS, help="课程 28×28 或原尺寸 105×105，默认 course")
     source.add_argument("--config", type=Path, help="自定义任务 4 TOML")
     parser.add_argument("--protocol", choices=PROTOCOLS, help="选择最近邻划分 one-shot 或类内划分 closed-set")
-    parser.add_argument("--project-root", type=Path, default=Path.cwd(), help="数据和运行目录的相对路径基准")
-    parser.add_argument("--run-dir", type=Path, help="指定已有实验目录，省略时选择同一配置的最新运行")
+    add_execution_options(parser)
     parser.add_argument("--amp", action="store_true", help="使用 CUDA FP16 混合精度训练，运行前缀加 -amp")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("inspect", help="核查划分、图像数量和训练类别")
@@ -39,19 +43,15 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None, *, prog: str | None = None) -> None:
     """读取配置、定位运行目录并执行指定的阶段。
 
     Args:
         argv (list[str] | None): 命令行参数。为 None 时读取当前进程的参数。
     """
-    parser = build_parser()
+    parser = build_parser(prog)
     arguments = parser.parse_args(argv)
-    new_training = False
-    if arguments.command == "train":
-        new_training = not arguments.resume
-    if new_training and arguments.run_dir is not None:
-        parser.error("新训练自动创建运行目录，指定已有运行续训时请使用 train --resume")
+    new_training = check_run_options(parser, arguments)
 
     project_root = arguments.project_root.resolve()
     config_path = arguments.config
@@ -60,6 +60,7 @@ def main(argv: list[str] | None = None) -> None:
         config_path = Path(PROFILE_CONFIGS[profile])
     try:
         config = load_classification_config(project_root / config_path, project_root)
+        config = replace(config, **execution_overrides(arguments))
         if arguments.protocol is not None:
             config = replace(config, protocol=arguments.protocol)
         if arguments.amp:
@@ -85,14 +86,7 @@ def main(argv: list[str] | None = None) -> None:
     if config.amp:
         run_name = f"{run_name}-amp"
     run_directory = config.run_dir / run_name
-    if arguments.run_dir is not None:
-        run_directory = (project_root / arguments.run_dir).resolve()
-        if not run_directory.is_dir():
-            parser.error(f"找不到指定的运行目录：{run_directory}")
-    elif new_training:
-        run_directory = create_run_directory(run_directory)
-    elif arguments.command != "inspect":
-        run_directory = latest_run_directory(run_directory)
+    run_directory = resolve_run_directory(parser, arguments, project_root, run_directory, new_training)
 
     if arguments.command == "figures":
         from .figures import render_figures

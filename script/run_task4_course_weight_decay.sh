@@ -3,22 +3,9 @@
 set -e -o pipefail
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
-project_root="$(cd "$script_dir/.." && pwd)"
 config_dir="$script_dir/script-cfg"
-cd "$project_root"
-
-default_python="$HOME/miniconda3/envs/omniglot/bin/python"
-if [ ! -x "$default_python" ]; then
-    default_python=python
-fi
-experiment_python="${OMNIGLOT_PYTHON:-$default_python}"
-if ! command -v "$experiment_python" >/dev/null; then
-    printf '找不到 Omniglot 的 Python %s\n' "$experiment_python" >&2
-    exit 1
-fi
-
-unset PYTHONHOME
-export PYTHONPATH="$project_root/src"
+source "$script_dir/experiment_lib.sh"
+init_experiment_environment
 
 # 将两个已完成的 weight_decay=1e-4 归档加入各自的对照。
 run_dirs=(
@@ -37,7 +24,7 @@ run_classifier() {
     local run_dir
 
     printf '\n开始训练  %s  protocol=%s\n' "$(basename "$config_path")" "$protocol"
-    "$experiment_python" -u -m omniglot_learning.task4.cli \
+    run_omniglot task4 \
         --config "$config_path" --protocol "$protocol" train 2>&1 | tee "$train_log"
     run_dir="$(sed -n 's/^run_dir=//p' "$train_log")"
     if [ -z "$run_dir" ] || [ ! -f "$run_dir/validation.json" ]; then
@@ -46,10 +33,10 @@ run_classifier() {
     fi
 
     printf '\n开始测试  %s\n' "$run_dir"
-    "$experiment_python" -u -m omniglot_learning.task4.cli \
+    run_omniglot task4 \
         --config "$config_path" --protocol "$protocol" --run-dir "$run_dir" evaluate
     printf '\n开始制图  %s\n' "$run_dir"
-    "$experiment_python" -u -m omniglot_learning.task4.cli \
+    run_omniglot task4 \
         --config "$config_path" --protocol "$protocol" --run-dir "$run_dir" figures
     run_dirs+=("$run_dir")
 }

@@ -7,7 +7,12 @@ from math import isfinite
 from pathlib import Path
 import sys
 
-from ..common.run_paths import create_run_directory, latest_run_directory
+from ..common.cli_options import (
+    add_execution_options,
+    check_run_options,
+    execution_overrides,
+    resolve_run_directory,
+)
 from ..common.runtime import select_device
 from .config import PAPER_VARIANTS, LayerConfig, load_config, select_paper_variant
 from .experiment import Experiment
@@ -15,21 +20,21 @@ from .experiment import Experiment
 PROFILE_CONFIGS = {"course": "configs/task1/course.toml", "paper": "configs/task1/paper.toml"}
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     """定义实验模式、运行目录及各阶段的终端参数。
 
     Returns:
         argparse.ArgumentParser: 包含数据核查、训练、评估、预测和制图子命令的解析器。
     """
-    parser = argparse.ArgumentParser(description="Koch 2015 Omniglot 单样本学习复现")
+    parser = argparse.ArgumentParser(prog=prog, description="Koch 2015 Omniglot 单样本学习复现")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--profile", choices=PROFILE_CONFIGS, help="课程 28×28 或论文 105×105，默认 course")
     source.add_argument("--config", type=Path, help="自定义 TOML 或以前的实验配置")
     parser.add_argument("--variant", choices=PAPER_VARIANTS, help="为课程版或论文版选择论文表 1 的配对与增强组合")
     parser.add_argument("--amp", action="store_true", help="CUDA FP16 混合精度训练，使用独立的 -amp 运行目录")
     parser.add_argument("--score-l2", type=float, help="论文版评分层的 L2 系数 λ，范围为 [0, 0.1]")
-    parser.add_argument("--project-root", type=Path, default=Path.cwd())
-    parser.add_argument("--run-dir", type=Path, help="指定已有实验目录，省略时使用同一配置的最新运行")
+    parser.add_argument("--legacy-sgd", action="store_true", help="复跑早期论文尺寸归档所用的 SGD 动量")
+    add_execution_options(parser)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("inspect", help="检查图像划分和固定任务")
     train = commands.add_parser("train", help="使用训练和验证集拟合模型")
@@ -42,7 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None, *, prog: str | None = None) -> None:
     """加载配置、确定运行目录并执行所选实验阶段。
 
     Args:
@@ -51,14 +56,12 @@ def main(argv: list[str] | None = None) -> None:
     Raises:
         SystemExit: 请求帮助，或参数、运行目录未通过命令行校验。
     """
-    parser = build_parser()
+    parser = build_parser(prog)
     arguments = parser.parse_args(argv)
     if arguments.variant is not None and arguments.config is not None:
         parser.error("--variant 用于 course 或 paper 预设。使用 --config 时，请在 TOML 内设置配对参数")
 
-    new_training = arguments.command == "train" and not arguments.resume
-    if new_training and arguments.run_dir is not None:
-        parser.error("新训练会自动创建带时间戳的目录。指定已有目录续训时，请使用 train --resume")
+    new_training = check_run_options(parser, arguments)
 
     project_root = arguments.project_root.resolve()
     config_path = arguments.config
@@ -69,9 +72,16 @@ def main(argv: list[str] | None = None) -> None:
         config_path = Path(PROFILE_CONFIGS[profile])
     config_path = project_root / config_path
     config = load_config(config_path, project_root)
+    config = replace(config, **execution_overrides(arguments))
     if arguments.variant is not None:
         config = select_paper_variant(config, arguments.variant)
     run_directory = config.run_dir
+    if arguments.legacy_sgd:
+        if config.architecture != "paper105":
+            parser.error("--legacy-sgd 适用于 paper105")
+        config = replace(config, legacy_sgd=True)
+    if config.legacy_sgd:
+        run_directory = run_directory.with_name(f"{run_directory.name}-legacy-sgd")
     if arguments.score_l2 is not None:
         if config.architecture != "paper105":
             parser.error("--score-l2 适用于 paper105")
@@ -90,14 +100,7 @@ def main(argv: list[str] | None = None) -> None:
 
     if config.amp:
         run_directory = run_directory.with_name(f"{run_directory.name}-amp")
-    if arguments.run_dir is not None:
-        run_directory = (project_root / arguments.run_dir).resolve()
-        if not run_directory.is_dir():
-            parser.error(f"找不到指定的运行目录：{run_directory}")
-    elif new_training:
-        run_directory = create_run_directory(run_directory)
-    elif arguments.command != "inspect":
-        run_directory = latest_run_directory(run_directory)
+    run_directory = resolve_run_directory(parser, arguments, project_root, run_directory, new_training)
 
     config = replace(config, run_dir=run_directory)
     experiment = Experiment(config)

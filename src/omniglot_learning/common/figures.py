@@ -99,7 +99,8 @@ def diagram_arrow(axis: Axes, start: tuple[float, float], end: tuple[float, floa
 def read_json(path: Path) -> dict:
     """读取已保存的运行记录。"""
     with path.open(encoding="utf-8") as stream:
-        return json.load(stream)
+        values = json.load(stream)
+    return values
 
 
 def read_history(run_dir: Path) -> list[dict[str, str]]:

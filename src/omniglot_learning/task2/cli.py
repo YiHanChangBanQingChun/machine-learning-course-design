@@ -6,26 +6,31 @@ import json
 from pathlib import Path
 import sys
 
-from ..common.run_paths import create_run_directory, latest_run_directory
+from ..common.cli_options import (
+    add_execution_options,
+    check_run_options,
+    execution_overrides,
+    resolve_run_directory,
+)
 from ..common.runtime import select_device
+from ..common.nearest_neighbor import DISTANCE_METRICS
 from .config import load_contrastive_config, validate_margin
 from .experiment import ContrastiveExperiment
 
 PROFILE_CONFIGS = {"course": "configs/task2/course.toml", "paper": "configs/task2/paper.toml"}
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     """定义任务 2 的运行配置和核查、训练、评估及制图命令。
 
     Returns:
         argparse.ArgumentParser: 可解析任务 2 配置、运行目录及阶段命令的解析器。
     """
-    parser = argparse.ArgumentParser(description="Omniglot 任务 2：对比损失和最近邻识别")
+    parser = argparse.ArgumentParser(prog=prog, description="Omniglot 任务 2：对比损失和最近邻识别")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--profile", choices=PROFILE_CONFIGS, help="课程 28×28 或原尺寸 105×105，默认 course")
     source.add_argument("--config", type=Path, help="自定义任务 2 TOML")
-    parser.add_argument("--project-root", type=Path, default=Path.cwd(), help="数据和运行目录的相对路径基准")
-    parser.add_argument("--run-dir", type=Path, help="指定已有实验目录，省略时选择同一配置的最新运行")
+    add_execution_options(parser)
     parser.add_argument("--margin", type=float, help="覆盖配置中的对比损失间隔 m，范围为 (0, 2)")
     parser.add_argument(
         "--train-cross-drawer-negatives", action="store_true",
@@ -36,7 +41,9 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser("inspect", help="检查数据划分和实验参数")
     train = commands.add_parser("train", help="训练模型，并在固定验证轮次上选择权重与距离")
     train.add_argument("--resume", action="store_true", help="从最近一个完整轮次继续训练")
-    commands.add_parser("evaluate", help="用验证集选出的模型和距离执行固定的 400 次测试")
+    evaluation = commands.add_parser("evaluate", help="用验证集选出的权重执行固定的 400 次测试")
+    evaluation.add_argument("--distance", choices=DISTANCE_METRICS, help="以固定距离复评，权重仍取验证最优轮")
+    evaluation.add_argument("--output-dir", type=Path, help="固定距离复评的独立输出目录")
     figures = commands.add_parser("figures", help="从已保存的运行记录导出 SVG 和 PNG")
     figure_source = figures.add_mutually_exclusive_group()
     figure_source.add_argument("--margin-run", type=Path, action="append", default=[], help="加入另一间隔的运行目录，可多次指定")
@@ -44,17 +51,17 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None, *, prog: str | None = None) -> None:
     """解析参数，匹配实验目录，执行所选命令。
 
     Args:
         argv (list[str] | None): 命令行参数，省略时读取当前进程的参数。
     """
-    parser = build_parser()
+    parser = build_parser(prog)
     arguments = parser.parse_args(argv)
-    new_training = arguments.command == "train" and not arguments.resume
-    if new_training and arguments.run_dir is not None:
-        parser.error("新训练自动创建运行目录，指定已有运行续训时请使用 train --resume")
+    new_training = check_run_options(parser, arguments)
+    if arguments.command == "evaluate" and (arguments.distance is None) != (arguments.output_dir is None):
+        parser.error("固定距离复评需要同时传入 --distance 和 --output-dir")
     project_root = arguments.project_root.resolve()
     config_path = arguments.config
     if config_path is None:
@@ -62,6 +69,7 @@ def main(argv: list[str] | None = None) -> None:
         config_path = Path(PROFILE_CONFIGS[profile])
     try:
         config = load_contrastive_config(project_root / config_path, project_root)
+        config = replace(config, **execution_overrides(arguments))
         if arguments.margin is not None:
             validate_margin(arguments.margin)
             config = replace(config, margin=arguments.margin)
@@ -93,14 +101,7 @@ def main(argv: list[str] | None = None) -> None:
         run_directory = run_directory.with_name(f"{run_directory.name}-cross-drawer")
     if config.amp:
         run_directory = run_directory.with_name(f"{run_directory.name}-amp")
-    if arguments.run_dir is not None:
-        run_directory = (project_root / arguments.run_dir).resolve()
-        if not run_directory.is_dir():
-            parser.error(f"找不到指定的运行目录：{run_directory}")
-    elif new_training:
-        run_directory = create_run_directory(run_directory)
-    elif arguments.command != "inspect":
-        run_directory = latest_run_directory(run_directory)
+    run_directory = resolve_run_directory(parser, arguments, project_root, run_directory, new_training)
 
     if arguments.command == "figures":
         from .figures import render_figures
@@ -124,7 +125,13 @@ def main(argv: list[str] | None = None) -> None:
         if arguments.command == "train":
             experiment.train(resume=arguments.resume)
             return
-        result = experiment.evaluate()
+        output_dir = None
+        if arguments.output_dir is not None:
+            output_dir = (project_root / arguments.output_dir).resolve()
+        try:
+            result = experiment.evaluate(distance=arguments.distance, output_dir=output_dir)
+        except ValueError as error:
+            parser.error(str(error))
     print(json.dumps(result, indent=2, ensure_ascii=False))
 
 

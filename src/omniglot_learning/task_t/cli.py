@@ -6,7 +6,13 @@ import json
 from pathlib import Path
 import sys
 
-from ..common.run_paths import create_run_directory, latest_run_directory
+from ..common.cli_options import (
+    add_execution_options,
+    check_run_options,
+    execution_overrides,
+    resolve_run_directory,
+)
+from ..common.run_paths import latest_run_directory
 from .comparison import VALIDATION_CHANGES, compare_runs, compare_validation
 from .config import RECIPES, load_backbone_comparison_config
 from .experiment import BackboneComparisonExperiment
@@ -18,17 +24,16 @@ DEFAULT_CNN_RUN = Path("runs/task4/course-wd-5e-4/closed-set_20261121-133337")
 DEFAULT_VIT_RUN = Path("runs/task-t/transformer/closed-set_20261121-172323")
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     """分别提供训练、测试、制图和只读结果比较的命令。
 
     Returns:
         argparse.ArgumentParser: 支持闭集对照配置、训练、评估和归档比较的解析器。
     """
-    parser = argparse.ArgumentParser(description="任务 4 方式 2 的 CNN 与 ViT 对照")
+    parser = argparse.ArgumentParser(prog=prog, description="任务 4 方式 2 的 CNN 与 ViT 对照")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG, help="课程版对照 TOML，默认使用 ViT")
     parser.add_argument("--recipe", choices=RECIPES, help="对所选 ViT 应用平移增强或 AdamW 方案")
-    parser.add_argument("--project-root", type=Path, default=Path.cwd(), help="配置和数据路径的项目根目录")
-    parser.add_argument("--run-dir", type=Path, help="用于续训、验证对照、测试或制图的已有运行目录")
+    add_execution_options(parser)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("inspect", help="核查输入尺寸、闭集划分和类别数")
     train = commands.add_parser("train", help="训练分类器，按闭集验证准确率选权重")
@@ -98,20 +103,18 @@ def _run_validation_comparison(arguments: argparse.Namespace, project_root: Path
     return result
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None, *, prog: str | None = None) -> None:
     """从项目根目录定位实验，调用任务 4 的训练和测试流程。
 
     Args:
         argv (list[str] | None): 命令行参数。为 None 时读取当前进程的参数。
     """
-    parser = build_parser()
+    parser = build_parser(prog)
     arguments = parser.parse_args(argv)
     project_root = arguments.project_root.resolve()
     if arguments.command == "compare" and arguments.run_dir is not None:
         parser.error("compare 请用 --cnn-run 和 --transformer-run 定位归档")
-    new_training = arguments.command == "train" and not arguments.resume
-    if new_training and arguments.run_dir is not None:
-        parser.error("新训练自动创建运行目录，续训可用 --run-dir 和 train --resume")
+    new_training = check_run_options(parser, arguments)
 
     try:
         if arguments.command == "compare":
@@ -125,13 +128,11 @@ def main(argv: list[str] | None = None) -> None:
 
         config_path = project_root / arguments.config
         config = load_backbone_comparison_config(config_path, project_root, recipe=arguments.recipe)
+        config = replace(config, **execution_overrides(arguments))
         run_dir = config.run_dir / config.protocol
-        if arguments.run_dir is not None:
-            run_dir = (project_root / arguments.run_dir).resolve()
-        elif new_training:
-            run_dir = create_run_directory(run_dir)
-        elif arguments.command != "inspect":
-            run_dir = latest_run_directory(run_dir)
+        run_dir = resolve_run_directory(
+            parser, arguments, project_root, run_dir, new_training, require_existing=False,
+        )
 
         if arguments.command == "figures":
             from .figures import render_figures

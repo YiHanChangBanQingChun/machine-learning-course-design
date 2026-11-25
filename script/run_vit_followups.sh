@@ -11,7 +11,6 @@ usage() {
 }
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
-project_root="$(cd "$script_dir/.." && pwd)"
 baseline_run="runs/task-t/transformer_conv_stem/closed-set_20261121-212134"
 evaluate_winner=false
 while [ "$#" -gt 0 ]; do
@@ -40,27 +39,15 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
-cd "$project_root"
-default_python="$HOME/miniconda3/envs/omniglot/bin/python"
-if [ ! -x "$default_python" ]; then
-    default_python=python
-fi
-experiment_python="${OMNIGLOT_PYTHON:-$default_python}"
-if ! command -v "$experiment_python" >/dev/null; then
-    printf '找不到 Omniglot 的 Python %s\n' "$experiment_python" >&2
-    exit 1
-fi
-
-# 直接使用指定环境的解释器，同时从当前项目的 src 加载代码。
-unset PYTHONHOME
-export PYTHONPATH="$project_root/src"
+source "$script_dir/experiment_lib.sh"
+init_experiment_environment
 config_dir="configs/task-t"
 cls_config="$config_dir/transformer_conv_stem.toml"
 mean_config="$config_dir/transformer_conv_mean_pool.toml"
 seq_config="$config_dir/transformer_conv_seq_pool.toml"
 
 run_vit() {
-    "$experiment_python" -u -m omniglot_learning.task_t.cli "$@"
+    run_omniglot task-t "$@"
 }
 
 # 起跑前核对基线身份和验证归档，避免训练结束才发现基线协议或配置不匹配。
@@ -84,29 +71,15 @@ if "augmentation" in archived_config or "optimizer" in archived_config:
 compare_validation(run_dir, run_dir)
 PY
 
-train_log="$(mktemp "${TMPDIR:-/tmp}/omniglot-vit-followups.XXXXXX")"
-trap 'rm -f "$train_log"' EXIT
-
 train_variant() {
     local config_path="$1"
     local recipe="${2:-}"
-    local run_dir
     local -a options=(--config "$config_path")
     if [ -n "$recipe" ]; then
         options+=(--recipe "$recipe")
     fi
-
     printf '\n开始训练  %s  %s\n' "$config_path" "${recipe:-SGD}" >&2
-    # 保持终端实时显示；将本次 CLI 打印的目录交给后续命令，避免取到其他运行。
-    if ! run_vit "${options[@]}" train 2>&1 | tee "$train_log" >&2; then
-        return 1
-    fi
-    run_dir="$(sed -n 's/^run_dir=//p' "$train_log")"
-    if [ -z "$run_dir" ] || [[ "$run_dir" == *$'\n'* ]] || [ ! -f "$run_dir/validation.json" ]; then
-        printf '无法确认本次训练的唯一验证归档 %s\n' "$run_dir" >&2
-        return 1
-    fi
-    printf '%s\n' "$run_dir"
+    capture_training_directory task-t "${options[@]}" train
 }
 
 compare_validation() {
