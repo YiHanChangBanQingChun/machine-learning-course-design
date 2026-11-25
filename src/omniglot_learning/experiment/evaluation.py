@@ -9,10 +9,15 @@ from omniglot_learning.experiment.model import SpatialEncoder
 
 
 class EpisodeEvaluator:
-    """缓存固定题目涉及的图像索引，在每道题内独立排序。"""
+    """缓存固定题目涉及的图像索引，在每道题内独立排序。
+    通过共享嵌入表减少重复编码，支持单视图或三视图模式。
+    """
 
     def __init__(self, episodes: list[Episode]) -> None:
-        """将各题图像编号转换为共享嵌入表的行号。"""
+        """将各题图像编号转换为共享嵌入表的行号。
+        Args:
+            episodes (list[Episode]): 题目列表。
+        """
         self.episodes = episodes
         image_indices = set()
         for episode in episodes:
@@ -36,7 +41,14 @@ class EpisodeEvaluator:
     def scores(
         self, model: SpatialEncoder, images: torch.Tensor, views: str = "single",
     ) -> torch.Tensor:
-        """为固定候选打分，并按指定视图组合取平均。"""
+        """为固定候选打分，并按指定视图组合取平均。
+        Args:
+            model (SpatialEncoder): 编码器模型。
+            images (torch.Tensor): [batch, channel, height, width] 图像。
+            views (str): 视图模式，可选 "single"、"three"、"quarter" 或 "quarter-three"。
+        Returns:
+            torch.Tensor: 每个候选的得分。
+        """
         model.eval()
         quarter_turns = range(1)
         if views.startswith("quarter"):
@@ -54,7 +66,15 @@ class EpisodeEvaluator:
     def _encode_images(
         self, model: SpatialEncoder, images: torch.Tensor, turn: int, use_three_views: bool,
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
-        """将当前方向的图像编码一次，三视图模式在特征空间取平均。"""
+        """将当前方向的图像编码一次，三视图模式在特征空间取平均。
+        Args:
+            model (SpatialEncoder): 编码器模型。
+            images (torch.Tensor): [batch, channel, height, width] 图像。
+            turn (int): 旋转次数，单位为 90°。
+            use_three_views (bool): 是否使用三视图模式。
+        Returns:
+            tuple[torch.Tensor, torch.Tensor | None]: 全局嵌入和局部特征（可选）。
+        """
         embeddings = []
         patches = []
         if use_three_views:
@@ -97,7 +117,14 @@ class EpisodeEvaluator:
         patches: torch.Tensor | None,
         device: torch.device,
     ) -> torch.Tensor:
-        """分组搬运查询和支持特征，限制局部两两比较的内存占用。"""
+        """分组搬运查询和支持特征，限制局部两两比较的内存占用。
+        Args:
+            model (SpatialEncoder): 编码器模型。
+            embeddings (torch.Tensor): [batch, feature] 全局嵌入。
+            patches (torch.Tensor | None): [batch, patch, feature] 局部特征。
+            device (torch.device): 计算设备。
+        Returns:
+            torch.Tensor: 每个候选的得分。"""
         score_batches = []
         for start in range(0, len(self.episodes), 8):
             group = slice(start, start + 8)
@@ -116,7 +143,12 @@ class EpisodeEvaluator:
         return all_scores
 
     def summary(self, scores: torch.Tensor) -> dict:
-        """统计总体正确数、准确率和分字母表计数。"""
+        """统计总体正确数、准确率和分字母表计数。
+        Args:
+            scores (torch.Tensor): 每个候选的得分。
+        Returns:
+            dict: 总体正确数、准确率和分字母表计数。
+        """
         correct = scores.argmax(dim=-1).eq(self.targets)
         count = int(correct.sum())
         total = correct.numel()
@@ -135,7 +167,13 @@ class EpisodeEvaluator:
         return summary
 
     def predictions(self, corpus: Corpus, scores: torch.Tensor) -> dict:
-        """按固定题库顺序记录图像、候选分数和预测位置。"""
+        """按固定题库顺序记录图像、候选分数和预测位置。
+        Args:
+            corpus (Corpus): 图像语料库。
+            scores (torch.Tensor): 每个候选的得分。
+        Returns:
+            dict: 逐题预测结果。
+        """
         trials = []
         for episode, run_scores in zip(self.episodes, scores.tolist(), strict=True):
             support_paths = [corpus.relative_paths[index] for index in episode.support_indices]

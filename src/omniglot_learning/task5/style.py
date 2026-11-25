@@ -72,7 +72,12 @@ def configure_style(font_path: Path | None = None) -> str:
 
 
 def save_figure(figure: Figure, output_dir: Path, name: str) -> None:
-    """保留 SVG 可编辑文本与坐标，另存 300 dpi 的 PNG 预览。"""
+    """保留 SVG 可编辑文本与坐标，另存 300 dpi 的 PNG 预览。
+    Args:
+        figure (Figure): 要保存的图形对象。
+        output_dir (Path): 输出目录。
+        name (str): 图形文件名。
+    """
     figure.savefig(output_dir / f"{name}.svg", metadata={"Date": None})
     figure.savefig(output_dir / f"{name}.png", dpi=300)
     plt.close(figure)

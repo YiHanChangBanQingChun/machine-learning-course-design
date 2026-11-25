@@ -17,7 +17,11 @@ TASKS = {
 
 
 def main(argv: list[str] | None = None) -> None:
-    """解析任务名，将剩余参数原样交给对应任务。"""
+    """解析任务名，将剩余参数原样交给对应任务。
+    
+    Args:
+        argv (list[str] | None): 命令行参数列表。
+    """
     if argv is None:
         argv = sys.argv[1:]
 
@@ -44,7 +48,9 @@ def main(argv: list[str] | None = None) -> None:
 
 
 def module_main() -> None:
-    """保留旧版 python -m omniglot_learning 的任务 1 调用。"""
+    """保留旧版 python -m omniglot_learning 的任务 1 调用。
+    仅在命令行参数中出现 task1 或 task1 的选项时才调用 task1.cli.main，否则调用统一入口 main。
+    """
     argv = sys.argv[1:]
     if argv:
         first_argument = argv[0]

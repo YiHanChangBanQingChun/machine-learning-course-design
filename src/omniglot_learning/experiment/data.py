@@ -1,4 +1,4 @@
-"""Image normalization and same-alphabet episodic training."""
+"""图像归一化与同字母表情景训练。"""
 
 from collections import defaultdict
 from pathlib import Path
@@ -14,7 +14,13 @@ IMAGE_SIZE = 40
 
 
 def load_experiment_data(root: Path, image_size: int = IMAGE_SIZE) -> tuple[Corpus, Split, Split, Split]:
-    """沿用任务 1 的划分和图像编号，按墨迹边界裁剪并居中。"""
+    """沿用任务 1 的划分和图像编号，按墨迹边界裁剪并居中。
+    Args:
+        root (Path): 数据根目录。
+        image_size (int): 输出图像的边长。
+    Returns:
+        tuple[Corpus, Split, Split, Split]: 归一化的图像语料库、训练集、验证集和测试集。
+    """
     corpus, train, validation, test = load_data(root, image_size=105)
     pixels = np.zeros((len(corpus.relative_paths), 1, image_size, image_size), dtype=np.float32)
     ink_size = round(image_size * 0.85)
@@ -42,14 +48,19 @@ def load_experiment_data(root: Path, image_size: int = IMAGE_SIZE) -> tuple[Corp
 
 
 class TrainEpisodes:
-    """Sample one support and several distinct queries for each chosen class.
+    """为每个选定类别采样一个支持样本和多个不同的查询样本。
 
-    Sample alphabets uniformly. For alphabets with fewer than 20 characters,
-    retain every class and fill the remaining slots with other training classes.
+    均匀采样字母表。对于字符数少于 20 的字母表，保留其中所有类别，
+    并从其他训练类别中补足剩余名额。
     """
 
+
     def __init__(self, split: Split, queries: int) -> None:
-        """索引训练字符、各字符的图像及可补入任务的其他字符。"""
+        """索引训练字符、各字符的图像及可补入任务的其他字符。
+        Args:
+            split (Split): 训练划分。
+            queries (int): 每个类别的查询样本数。
+        """
         self.queries = queries
         self.alphabet_classes = []
         self.other_classes = []
@@ -67,7 +78,13 @@ class TrainEpisodes:
             self.other_classes.append(np.setdiff1d(all_classes, classes))
 
     def sample(self, rng: np.random.Generator, episodes: int) -> tuple[np.ndarray, np.ndarray]:
-        """生成 [episode, class, image] 图像索引和 [episode, class] 类标。"""
+        """生成 [episode, class, image] 图像索引和 [episode, class] 类标。
+        Args:
+            rng (np.random.Generator): 随机数生成器。
+            episodes (int): 采样的任务数。
+        Returns:
+            tuple[np.ndarray, np.ndarray]: 图像索引和类标。
+        """
         classes = []
         slots = []
         for selected in rng.integers(len(self.alphabet_classes), size=episodes):
@@ -77,7 +94,7 @@ class TrainEpisodes:
             else:
                 other = rng.choice(self.other_classes[selected], WAYS - len(alphabet), replace=False)
                 classes.append(np.concatenate((alphabet, other)))
-            # 同一组共用书写槽位，首个槽位作支持图，其余槽位作不同笔迹的查询。
+            # 同一组共用书写槽位，首个槽位作为支持图，其余槽位作为不同笔迹的查询。
             drawer_count = self.pictures.shape[1]
             images_per_class = self.queries + 1
             shuffled_drawers = rng.permutation(drawer_count)
@@ -90,7 +107,15 @@ class TrainEpisodes:
 
 
 def augment(images: torch.Tensor, strength: float, rotations: torch.Tensor, elastic: float = 0.0) -> torch.Tensor:
-    """叠加各图独立的小仿射扰动、任务级直角旋转与可选弹性形变。"""
+    """叠加各图独立的小幅仿射扰动、任务级直角旋转与可选弹性形变。
+    Args:
+        images (torch.Tensor): [batch, channel, height, width] 图像。
+        strength (float): 仿射扰动强度。
+        rotations (torch.Tensor): [batch] 旋转角度，单位为弧度。
+        elastic (float): 弹性形变强度。零表示不使用弹性形变。
+    Returns:
+        torch.Tensor: 扰动后的图像。
+    """
     count = len(images)
     noise = 2 * torch.rand((7, count), device=images.device) - 1
     angle = (0.32 * strength) * noise[0] + rotations

@@ -52,7 +52,15 @@ class BackboneComparisonExperiment(ClassificationExperiment):
         return optimizer
 
     def _set_schedule(self, optimizer: torch.optim.Optimizer, epoch: int) -> tuple[float, float | None]:
-        """仅对 AdamW 应用预热和余弦衰减，SGD 调度沿用原实现。"""
+        """仅对 AdamW 应用预热和余弦衰减，SGD 调度沿用原实现。
+        
+        Args:
+            optimizer (torch.optim.Optimizer): 训练优化器。
+            epoch (int): 当前训练轮次。
+        Returns:
+            tuple[float, float | None]: 当前轮次的学习率和动量，SGD 返回动量，AdamW 返回 None。
+        
+        """
         settings = self.config.optimizer
         if settings is None:
             learning_rate, momentum = super()._set_schedule(optimizer, epoch)
@@ -66,7 +74,13 @@ class BackboneComparisonExperiment(ClassificationExperiment):
         return learning_rate, momentum
 
     def _make_training_loader(self, dataset: ClassificationDataset, epoch: int) -> DataLoader:
-        """仅包装训练集，验证和测试仍读取原图。"""
+        """仅包装训练集，验证和测试仍读取原图
+        Args:
+            dataset (ClassificationDataset): 训练集。
+            epoch (int): 当前训练轮次。
+        Returns:
+            DataLoader: 训练集的批次迭代器。
+        """
         config = self.config
         settings = config.augmentation
         if settings is None:
@@ -80,7 +94,14 @@ class BackboneComparisonExperiment(ClassificationExperiment):
         return loader
 
     def _checkpoint_signature(self, description: dict, class_names: tuple[str, ...]) -> dict:
-        """额外校验启用的训练方案，无附加方案时兼容已有检查点。"""
+        """额外校验启用的训练方案，无附加方案时兼容已有检查点。
+        
+        Args:
+            description (dict): 数据集描述。
+            class_names (tuple[str, ...]): 类别名称元组。
+        Returns:
+            dict: 检查点签名。
+        """
         signature = super()._checkpoint_signature(description, class_names)
         signature.update(self.config.recipe_settings())
         return signature
@@ -138,7 +159,11 @@ class BackboneComparisonExperiment(ClassificationExperiment):
         self.train(resume=True)
 
     def inspect(self) -> dict:
-        """回显实际启用的 ViT 布局和训练方案，供开跑前核对。"""
+        """回显实际启用的 ViT 布局和训练方案，供开跑前核对。
+        
+        Returns:
+            dict: 实际启用的配置信息。
+        """
         summary = super().inspect()
         if self.config.architecture in VIT_ARCHITECTURES:
             num_layers, _, patches_per_side = vit_layout(self.config.architecture)

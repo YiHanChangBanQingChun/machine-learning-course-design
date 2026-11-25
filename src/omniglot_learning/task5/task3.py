@@ -30,7 +30,12 @@ SEED_STYLES = {
 
 
 def _collect_triplet_runs(runs: dict[str, Run]) -> dict[tuple[int, str, float], Run]:
-    """以训练配置识别正式结果，避免按目录名推断实验设置。"""
+    """以训练配置识别正式结果，避免按目录名推断实验设置。
+    Args:
+        runs (dict[str, Run]): 运行记录字典。
+    Returns:
+        dict[tuple[int, str, float], Run]: 以 (种子, 采样策略, 间隔) 为键的三元组运行记录。
+    """
     triplet_runs = {}
     for run in runs.values():
         training = run.config.get("training", {})
@@ -56,21 +61,36 @@ def _collect_triplet_runs(runs: dict[str, Run]) -> dict[tuple[int, str, float], 
 
 
 def _accuracy_curve(run: Run) -> tuple[list[int], list[float]]:
-    """读取逐轮 20-way 验证结果。"""
+    """读取逐轮 20-way 验证结果。
+    Args:
+        run (Run): 运行记录。
+    Returns:
+        tuple[list[int], list[float]]: 轮次列表和对应的验证准确率列表。
+    """
     epochs = [int(row["epoch"]) for row in run.history]
     accuracy = [float(row["validation_one_shot_accuracy"]) for row in run.history]
     return epochs, accuracy
 
 
 def _elapsed_seconds(run: Run) -> list[float]:
-    """累计各轮日志中的完整耗时，含采样、训练与验证。"""
+    """累计各轮日志中的完整耗时，含采样、训练与验证。
+    Args:
+        run (Run): 运行记录。
+    Returns:
+        list[float]: 逐轮累计耗时（秒）。
+    """
     epoch_seconds = [float(row["seconds"]) for row in run.history]
     elapsed_seconds = list(accumulate(epoch_seconds))
     return elapsed_seconds
 
 
 def _summary(run: Run) -> dict:
-    """对齐归档中的验证最优轮、测试结果和逐轮成本。"""
+    """对齐归档中的验证最优轮、测试结果和逐轮成本。
+    Args:
+        run (Run): 运行记录。
+    Returns:
+        dict: 归档中验证最优轮次、测试结果和逐轮成本。
+    """
     epochs, validation_accuracy = _accuracy_curve(run)
     seconds = _elapsed_seconds(run)
     best_epoch = int(run.validation["best_epoch"])
@@ -98,7 +118,11 @@ def _summary(run: Run) -> dict:
 
 
 def _plot_margin_grid(margin_runs: dict[int, dict[float, dict]], output_dir: Path) -> None:
-    """绘制三个种子共有的间隔对照和覆盖种子较少的补充观测。"""
+    """绘制三个种子共有的间隔对照和覆盖种子较少的补充观测。
+    Args:
+        margin_runs (dict[int, dict[float, dict]]): 以种子和间隔为键的运行摘要。
+        output_dir (Path): 输出目录。
+    """
     figure, axes = plt.subplots(1, 2, figsize=(WIDTH, 2.8), sharey=True)
     for axis, title, field in zip(
         axes, ("(a) Validation", "(b) Lake test"), ("validation_accuracy", "test_accuracy"), strict=True,
@@ -121,7 +145,11 @@ def _plot_margin_grid(margin_runs: dict[int, dict[float, dict]], output_dir: Pat
 
 
 def _plot_sampling_learning(sampling_runs: dict[int, dict[str, Run]], output_dir: Path) -> None:
-    """并列展示逐轮准确率和已有检查点在相同时间预算下的表现。"""
+    """并列展示逐轮准确率和已有检查点在相同时间预算下的表现。
+    Args:
+        sampling_runs (dict[int, dict[str, Run]]): 以种子和采样策略为键的运行记录。
+        output_dir (Path): 输出目录。
+    """
     figure, axes = plt.subplots(2, 2, figsize=(WIDTH, 4.75), sharey="row")
     for column, (seed, seed_runs) in enumerate(sampling_runs.items()):
         epoch_axis = axes[0, column]
@@ -153,7 +181,11 @@ def _plot_sampling_learning(sampling_runs: dict[int, dict[str, Run]], output_dir
 
 
 def _plot_mining_diagnostics(sampling_runs: dict[int, dict[str, Run]], output_dir: Path) -> None:
-    """区分轮末固定训练探针与轮初挖掘尝试的分母。"""
+    """区分轮末固定训练探针与轮初挖掘尝试的分母。
+    Args:
+        sampling_runs (dict[int, dict[str, Run]]): 以种子和采样策略为键的运行记录。
+        output_dir (Path): 输出目录。
+    """
     figure, axes = plt.subplots(2, 2, figsize=(WIDTH, 4.55), sharey="row", sharex="col")
     warmup_color = "#EEEEEE"
     for column, (seed, seed_runs) in enumerate(sampling_runs.items()):
@@ -185,7 +217,14 @@ def _plot_mining_diagnostics(sampling_runs: dict[int, dict[str, Run]], output_di
 
 
 def _budget_summary(run: Run, target_correct: int, epoch_limit: int) -> dict:
-    """记录等准确率门槛和等轮数比较。"""
+    """记录等准确率门槛和等轮数比较。
+    Args:
+        run (Run): 运行记录。
+        target_correct (int): 目标正确数。
+        epoch_limit (int): 轮数上限。
+    Returns:
+        dict: 首次达到目标正确数的轮次、耗时和正确数，以及在轮数上限内的最佳正确数。
+    """
     epochs, accuracy = _accuracy_curve(run)
     seconds = _elapsed_seconds(run)
     total = run.validation["trial_count"]
@@ -205,7 +244,12 @@ def _budget_summary(run: Run, target_correct: int, epoch_limit: int) -> dict:
 
 
 def _mining_summary(run: Run) -> dict:
-    """概括半困难组的命中率、探针活跃率与采样开销。"""
+    """概括半困难组的命中率、探针活跃率与采样开销。
+    Args:
+        run (Run): 运行记录。
+    Returns:
+        dict: 首次挖掘轮次、首次命中率、末轮命中率、整体命中率和采样耗时中位数。
+    """
     mined = [row for row in run.history if int(row["mining_requested"])]
     matched = [int(row["mining_matched"]) for row in mined]
     requested = [int(row["mining_requested"]) for row in mined]
@@ -220,7 +264,13 @@ def _mining_summary(run: Run) -> dict:
 
 
 def render(runs: dict[str, Run], output_dir: Path) -> dict:
-    """绘制任务 3 图件，返回报告需要的验证、测试和预算比较数据。"""
+    """绘制任务 3 图件，返回报告需要的验证、测试和预算比较数据。
+    Args:
+        runs (dict[str, Run]): 运行记录字典。
+        output_dir (Path): 输出目录。
+    Returns:
+        dict: 任务 3 的验证、测试和预算比较数据。
+    """
     triplet_runs = _collect_triplet_runs(runs)
     margin_sources = {
         seed: {

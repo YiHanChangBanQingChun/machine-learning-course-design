@@ -6,7 +6,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 def _add_figure_arguments(parser: argparse.ArgumentParser) -> None:
-    """定义报告出图所需的归档、原图、输出和字体路径。"""
+    """定义报告出图所需的归档、原图、输出和字体路径。
+    Args:
+        parser (argparse.ArgumentParser): 解析器对象。
+    """
     parser.add_argument("--runs-dir", type=Path, default=Path("runs"), help="权重和实验日志目录")
     parser.add_argument("--data-dir", type=Path, default=Path("data/omniglot-py"), help="包含两份原始图片目录的数据根")
     parser.add_argument("--output-dir", type=Path, default=Path("docs/report"), help="图件与统计文件输出目录")
@@ -14,13 +17,20 @@ def _add_figure_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def _add_comparison_arguments(parser: argparse.ArgumentParser) -> None:
-    """定义顺序固定的基线、对照归档参数。"""
+    """定义顺序固定的基线、对照归档参数。
+    Args:
+        parser (argparse.ArgumentParser): 解析器对象。
+    """
     parser.add_argument("baseline", type=Path, help="基线运行目录")
     parser.add_argument("candidate", type=Path, help="对照运行目录")
 
 
 def task_main(argv: list[str] | None = None, *, prog: str | None = None) -> None:
-    """从统一入口执行任务 5 的制图或逐题统计。"""
+    """从统一入口执行任务 5 的制图或逐题统计。
+    Args:
+        argv (list[str] | None): 命令行参数列表。
+        prog (str | None): 程序名称。
+    """
     parser = argparse.ArgumentParser(prog=prog, description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     figures = commands.add_parser("figures", help="从课程报告归档生成统计和图件")
@@ -35,7 +45,10 @@ def task_main(argv: list[str] | None = None, *, prog: str | None = None) -> None
 
 
 def main(argv: list[str] | None = None) -> None:
-    """兼容原有 omniglot-analysis 和 task5.cli 模块调用。"""
+    """兼容原有 omniglot-analysis 和 task5.cli 模块调用。
+    Args:
+        argv (list[str] | None): 命令行参数列表。
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     _add_figure_arguments(parser)
     args = parser.parse_args(argv)
@@ -43,7 +56,10 @@ def main(argv: list[str] | None = None) -> None:
 
 
 def compare_predictions_main(argv: list[str] | None = None) -> None:
-    """兼容原有逐题配对统计脚本。"""
+    """兼容原有逐题配对统计脚本。
+    Args:
+        argv (list[str] | None): 命令行参数列表。
+    """
     parser = argparse.ArgumentParser(description="从两份正式测试归档输出逐题配对统计。")
     _add_comparison_arguments(parser)
     args = parser.parse_args(argv)
@@ -51,7 +67,11 @@ def compare_predictions_main(argv: list[str] | None = None) -> None:
 
 
 def _compare_predictions(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
-    """校验正式测试清单相同，再输出配对检验结果。"""
+    """校验正式测试清单相同，再输出配对检验结果。
+    Args:
+        args (argparse.Namespace): 命令行参数。
+        parser (argparse.ArgumentParser): 解析器对象。
+    """
     from ..common.prediction_statistics import compare_runs
 
     try:
@@ -62,7 +82,11 @@ def _compare_predictions(args: argparse.Namespace, parser: argparse.ArgumentPars
 
 
 def _render_figures(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
-    """读取实验与原图目录，在指定输出目录中批量生成分析文件。"""
+    """读取实验与原图目录，在指定输出目录中批量生成分析文件。
+    Args:
+        args (argparse.Namespace): 命令行参数。
+        parser (argparse.ArgumentParser): 解析器对象。
+    """
     import matplotlib
 
     # 服务器与终端共用离屏后端。绘图模块只在后端确定后载入。

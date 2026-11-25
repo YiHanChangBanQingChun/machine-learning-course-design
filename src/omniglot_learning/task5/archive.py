@@ -11,7 +11,14 @@ from ..common.prediction_statistics import read_trials
 
 
 def read_json(path: Path) -> dict:
-    """读取 UTF-8 JSON，允许旧归档缺少可选文件。"""
+    """读取 UTF-8 JSON，允许旧归档缺少可选文件。
+    
+    Args:
+        path (Path): JSON 文件的路径。
+
+    Returns:
+        dict: JSON 文件的内容。
+    """
     if not path.is_file():
         return {}
     with path.open(encoding="utf-8") as stream:
@@ -33,13 +40,23 @@ class Run:
     history: list[dict[str, str]]
 
     def read_predictions(self) -> dict:
-        """读取逐题分数、预测类别和正确类别。"""
+        """读取逐题分数、预测类别和正确类别。
+        Returns:
+            dict: 逐题预测结果。
+        """
         predictions = read_json(self.path / "predictions.json")
         return predictions
 
 
 def load_runs(runs_dir: Path) -> dict[str, Run]:
-    """递归加载训练归档和仅含复评指标的归档，按相对路径排序。"""
+    """递归加载训练归档和仅含复评指标的归档，按相对路径排序。
+    
+    Args:
+        runs_dir (Path): 运行归档的根目录。
+
+    Returns:
+        dict[str, Run]: 加载的运行记录。
+    """
     directories = []
     markers = {"config.json", "metrics.json", "history.csv"}
     for folder, subdirectories, filenames in walk(runs_dir):
@@ -74,7 +91,14 @@ def load_runs(runs_dir: Path) -> dict[str, Run]:
 
 
 def task_name(run: Run) -> str:
-    """识别课程任务，兼容复测、评估和移入的历史目录。"""
+    """识别课程任务，兼容复测、评估和移入的历史目录。
+    
+    Args:
+        run (Run): 运行记录。
+
+    Returns:
+        str: 课程任务名称。
+    """
     if run.key.startswith("task-t/"):
         return "Transformer"
     for number in range(1, 5):
@@ -90,7 +114,14 @@ def task_name(run: Run) -> str:
 
 
 def inventory_row(run: Run) -> dict:
-    """记录协议、预算、指标、设备和逐轮耗时。缺失字段在 CSV 中留空。"""
+    """记录协议、预算、指标、设备和逐轮耗时。缺失字段在 CSV 中留空。
+    
+    Args:
+        run (Run): 运行记录。
+
+    Returns:
+        dict: 记录的字段和值。
+    """
     training = run.config.get("training", {})
     metrics = run.metrics
     shape = run.split.get("image_shape", [])
@@ -157,7 +188,15 @@ def inventory_row(run: Run) -> dict:
 
 
 def write_inventory(runs: dict[str, Run], output_dir: Path) -> dict:
-    """复核全部可用逐题归档并写出完整实验清单。"""
+    """复核全部可用逐题归档并写出完整实验清单。
+    
+    Args:
+        runs (dict[str, Run]): 加载的运行记录。
+        output_dir (Path): 输出目录。
+
+    Returns:
+        dict: 写入的归档数量和验证的预测数量。
+    """
     rows = []
     verified_predictions = 0
     verified_trials = 0

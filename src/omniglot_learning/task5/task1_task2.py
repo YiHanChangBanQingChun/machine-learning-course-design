@@ -35,7 +35,12 @@ SEED_STYLES = ((BLUE, "o", "--"), (ORANGE, "s", "-."), (TEAL, "^", ":"))
 
 
 def _pool(run: Run) -> tuple[int, int]:
-    """读取每轮的原始图像对数量，以及每对的额外增强副本数。"""
+    """读取每轮的原始图像对数量，以及每对的额外增强副本数。
+    Args:
+        run (Run): 运行记录。
+    Returns:
+        tuple[int, int]: 原始图像对数量和额外增强副本数。
+    """
     training = run.config["training"]
     base_pairs = training["train_pairs"]
     affine_copies = training["affine_copies"]
@@ -43,21 +48,36 @@ def _pool(run: Run) -> tuple[int, int]:
 
 
 def _effective_pairs(run: Run) -> int:
-    """汇总原始与增强配对数量，同一轮训练各读一次。"""
+    """汇总原始与增强配对数量，同一轮训练各读一次。
+    Args:
+        run (Run): 运行记录。
+    Returns:
+        int: 有效的图像对数量。
+    """
     count, copies = _pool(run)
     effective_pairs = count * (1 + copies)
     return effective_pairs
 
 
 def _batches_per_epoch(run: Run) -> int:
-    """计数完整批次和最后一个不足批次。AMP 有时会跳过参数更新。"""
+    """计数完整批次和最后一个不足批次。AMP 有时会跳过参数更新。
+    Args:
+        run (Run): 运行记录。
+    Returns:
+        int: 每轮的批次数量。
+    """
     batch_size = run.config["training"]["batch_size"]
     batches = ceil(_effective_pairs(run) / batch_size)
     return batches
 
 
 def _score_l2(run: Run) -> float:
-    """以论文的 L2 系数口径读取评分层正则项。"""
+    """以论文的 L2 系数口径读取评分层正则项。
+    Args:
+        run (Run): 运行记录。
+    Returns:
+        float: L2 正则项的系数。
+    """
     score = run.config.get("layers", {}).get("similarity_layer", {})
     if score.get("l2_penalty") is not None:
         coefficient = score["l2_penalty"]
@@ -67,25 +87,45 @@ def _score_l2(run: Run) -> float:
 
 
 def _seconds_per_epoch(run: Run) -> float:
-    """返回逐轮训练加验证耗时的中位数。"""
+    """返回逐轮训练加验证耗时的中位数。
+    Args:
+        run (Run): 运行记录。
+    Returns:
+        float: 每轮的平均耗时（秒）。
+    """
     seconds = median(float(row["seconds"]) for row in run.history)
     return seconds
 
 
 def _one_shot_validation(run: Run) -> float:
-    """将最佳轮验证准确率转为百分比。"""
+    """将最佳轮验证准确率转为百分比。
+    Args:
+        run (Run): 运行记录。
+    Returns:
+        float: 验证准确率（百分比）。
+    """
     accuracy = 100 * run.metrics["validation_one_shot_accuracy"]
     return accuracy
 
 
 def _one_shot_test(run: Run) -> float:
-    """将正式测试准确率转为百分比。"""
+    """将正式测试准确率转为百分比。
+    Args:
+        run (Run): 运行记录。
+    Returns:
+        float: 测试准确率（百分比）。
+    """
     accuracy = 100 * run.metrics["one_shot_accuracy"]
     return accuracy
 
 
 def _run_summary(run: Run) -> dict:
-    """从配置与日志提取训练预算、最佳轮次和正式测试结果。"""
+    """从配置与日志提取训练预算、最佳轮次和正式测试结果。
+    Args:
+        run (Run): 运行记录。
+    Returns:
+        dict: 运行摘要。
+    """
     training = run.config["training"]
     epochs = len(run.history)
     best_epoch = run.metrics.get("best_epoch")
@@ -162,7 +202,12 @@ def _run_summary(run: Run) -> dict:
 
 
 def _task1_recipes(runs: list[Run]) -> list[tuple[str, Run, str, str]]:
-    """按输入尺寸与配对预算选择报告中对照的配方。"""
+    """按输入尺寸与配对预算选择报告中对照的配方。
+    Args:
+        runs (list[Run]): 运行记录列表。
+    Returns:
+        list[tuple[str, Run, str, str]]: 选定的配方列表。
+    """
     recipes = []
     for run in runs:
         if not run.metrics or run.config.get("seed") != 42:
@@ -200,7 +245,11 @@ def _task1_recipes(runs: list[Run]) -> list[tuple[str, Run, str, str]]:
 
 
 def _task1_verification(recipes: list[tuple[str, Run, str, str]], output: Path) -> None:
-    """Keep the published verification experiment separate from the local split."""
+    """Keep the published verification experiment separate from the local split.
+    Args:
+        recipes (list[tuple[str, Run, str, str]]): 选定的配方列表。
+        output (Path): 输出目录。
+    """
     fig, (published, local) = plt.subplots(
         2, 1, figsize=(WIDTH, 5.0), height_ratios=(1, 1.45), layout="constrained",
     )
@@ -235,13 +284,26 @@ def _task1_verification(recipes: list[tuple[str, Run, str, str]], output: Path) 
 
 
 def _epoch_history(run: Run, field: str) -> list[float]:
-    """从 CSV 读取一条逐轮指标曲线，保持训练时的顺序。"""
+    """从 CSV 读取一条逐轮指标曲线，保持训练时的顺序。
+    Args:
+        run (Run): 运行记录。
+        field (str): 要读取的字段名。
+    Returns:
+        list[float]: 指标值列表。
+    """
     values = [float(row[field]) for row in run.history]
     return values
 
 
 def _draw_validation_curve(ax, run: Run, label: str, color: str, line: str) -> None:
-    """按累计批次数绘制验证准确率，并标出选择的检查点。"""
+    """按累计批次数绘制验证准确率，并标出选择的检查点。
+    Args:
+        ax: Matplotlib 轴对象。
+        run (Run): 运行记录。
+        label (str): 标签。
+        color (str): 颜色。
+        line (str): 线型。
+    """
     updates = [int(row["epoch"]) * _batches_per_epoch(run) for row in run.history]
     accuracy = [100 * value for value in _epoch_history(run, "validation_one_shot_accuracy")]
     ax.plot(updates, accuracy, color=color, linestyle=line, label=label)
@@ -250,7 +312,12 @@ def _draw_validation_curve(ax, run: Run, label: str, color: str, line: str) -> N
 
 
 def _draw_bce(ax, run: Run, title: str) -> None:
-    """比较同一运行的训练和验证成对二元交叉熵。"""
+    """比较同一运行的训练和验证成对二元交叉熵。
+    Args:
+        ax: Matplotlib 轴对象。
+        run (Run): 运行记录。
+        title (str): 子图标题。
+    """
     epochs = _epoch_history(run, "epoch")
     ax.plot(epochs, _epoch_history(run, "train_loss"), color=BLUE, label="Train")
     ax.plot(epochs, _epoch_history(run, "validation_loss"), color=ORANGE,
@@ -262,7 +329,11 @@ def _draw_bce(ax, run: Run, title: str) -> None:
 
 
 def _task1_learning(recipes: list[tuple[str, Run, str, str]], output: Path) -> None:
-    """并列比较两种输入布局的验证曲线及代表运行的损失。"""
+    """并列比较两种输入布局的验证曲线及代表运行的损失。
+    Args:
+        recipes (list[tuple[str, Run, str, str]]): 选定的配方列表。
+        output (Path): 输出目录。
+    """
     fig, axes = plt.subplots(2, 2, figsize=(WIDTH, 5.35), layout="constrained")
     paper, course = axes[0]
     for label, run, color, line in recipes:
@@ -285,7 +356,12 @@ def _task1_learning(recipes: list[tuple[str, Run, str, str]], output: Path) -> N
 
 
 def _task2_grid(runs: list[Run]) -> dict[tuple[tuple[int, int], int, float], Run]:
-    """按配对池、种子和损失间隔为课程网格建立索引。"""
+    """按配对池、种子和损失间隔为课程网格建立索引。
+    Args:
+        runs (list[Run]): 运行记录列表。
+    Returns:
+        dict[tuple[tuple[int, int], int, float], Run]: 网格索引。
+    """
     result = {}
     for run in runs:
         config = run.config
@@ -300,7 +376,11 @@ def _task2_grid(runs: list[Run]) -> dict[tuple[tuple[int, int], int, float], Run
 
 
 def _apply_holm_correction(comparisons: list[dict], field: str) -> None:
-    """对同一检验的所有间隔对照执行 Holm 逐步校正。"""
+    """对同一检验的所有间隔对照执行 Holm 逐步校正。
+    Args:
+        comparisons (list[dict]): 逐题对照结果列表。
+        field (str): 要校正的字段名。
+    """
     ordered = sorted(comparisons, key=lambda result: result[field])
     previous = 0.0
     count = len(ordered)
@@ -314,7 +394,12 @@ def _apply_holm_correction(comparisons: list[dict], field: str) -> None:
 def _repeat_margin_statistics(
     grid: dict[tuple[tuple[int, int], int, float], Run],
 ) -> tuple[dict[str, int], list[dict]]:
-    """从批次归档重算选距和固定欧氏距离的 27 项逐题对照。"""
+    """从批次归档重算选距和固定欧氏距离的 27 项逐题对照。
+    Args:
+        grid (dict[tuple[tuple[int, int], int, float], Run]): 网格索引。
+    Returns:
+        tuple[dict[str, int], list[dict]]: 固定欧氏距离的正确计数和逐题对照结果。
+    """
     fixed_counts = {}
     comparisons = []
     for pool, scheme in zip(POOLS, POOL_SCHEMES, strict=True):
@@ -351,7 +436,11 @@ def _repeat_margin_statistics(
 
 
 def _task2_grid_figure(grid: dict, output: Path) -> None:
-    """按配对方案分列，展示三种子间隔网格及等权均值。"""
+    """按配对方案分列，展示三种子间隔网格及等权均值。
+    Args:
+        grid (dict): 网格索引。
+        output (Path): 输出目录。
+    """
     fig, axes = plt.subplots(2, 3, figsize=(WIDTH, 4.45), sharex=True, sharey="row", layout="constrained")
     for index, (pool, label) in enumerate(zip(POOLS, POOL_LABELS, strict=True)):
         axes[0, index].set_title(f"({chr(97 + index)}) {label}")
@@ -384,7 +473,15 @@ def _task2_grid_figure(grid: dict, output: Path) -> None:
 
 
 def _delta_points(ax, before: list[Run], after: list[Run], title: str) -> dict:
-    """在各自种子内计算准确率差值，保留验证与正式测试的口径。"""
+    """在各自种子内计算准确率差值，保留验证与正式测试的口径。
+    Args:
+        ax: Matplotlib 轴对象。
+        before (list[Run]): 参考运行列表。
+        after (list[Run]): 对照运行列表。
+        title (str): 子图标题。
+    Returns:
+        dict: 各种子间的验证与正式测试差值，以及均值和标准差。
+    """
     measures = (_one_shot_validation, _one_shot_test)
     series = [[measure(new) - measure(old) for old, new in zip(before, after, strict=True)]
               for measure in measures]
@@ -408,7 +505,15 @@ def _delta_points(ax, before: list[Run], after: list[Run], title: str) -> dict:
 
 
 def _task2_ablations(grid: dict, cross_drawer: list[Run], paper: Run, output: Path) -> dict:
-    """分面比较基础配对数量、跨编号负例、输入尺寸和实测耗时。"""
+    """分面比较基础配对数量、跨编号负例、输入尺寸和实测耗时。
+    Args:
+        grid (dict): 网格索引。
+        cross_drawer (list[Run]): 跨编号负例运行列表。
+        paper (Run): 论文复现运行。
+        output (Path): 输出目录。
+    Returns:
+        dict: 各种子间的验证与正式测试差值，以及均值和标准差。
+    """
     fig, axes = plt.subplots(2, 2, figsize=(WIDTH, 5.05), layout="constrained")
     baseline = [grid[(30000, 0), seed, 1.5] for seed in SEEDS]
     larger = [grid[(90000, 0), seed, 1.5] for seed in SEEDS]
@@ -453,7 +558,13 @@ def _task2_ablations(grid: dict, cross_drawer: list[Run], paper: Run, output: Pa
 
 
 def _task2_learning(grid: dict, output: Path) -> list[dict]:
-    """固定间隔后比较三个训练池的损失与 20-way 验证曲线。"""
+    """固定间隔后比较三个训练池的损失与 20-way 验证曲线。
+    Args:
+        grid (dict): 网格索引。
+        output (Path): 输出目录。
+    Returns:
+        list[dict]: 每个运行的最佳轮次、损失和验证准确率。
+    """
     fig, (loss_ax, accuracy_ax) = plt.subplots(1, 2, figsize=(WIDTH, 2.95), layout="constrained")
     diagnostics = []
     for pool, label, (color, line, marker) in zip(POOLS, POOL_LABELS, POOL_STYLES, strict=True):
@@ -501,7 +612,12 @@ def _task2_learning(grid: dict, output: Path) -> list[dict]:
 
 
 def _task1_comparisons(recipes: list[tuple[str, Run, str, str]]) -> list[dict]:
-    """复核固定查询身份并计算任务 1 的六组历史配对对照。"""
+    """按论文中对照的配方计算逐题对照。
+    Args:
+        recipes (list[tuple[str, Run, str, str]]): 选定的配方列表。
+    Returns:
+        list[dict]: 每组对照的验证与正式测试差值，以及均值和标准差。
+    """
     runs_by_label = {label: run for label, run, _, _ in recipes}
     comparisons = (
         ("Score layer L2", "105 px, 30k (AMP)", "105 px, 30k (higher L2)"),
@@ -521,7 +637,13 @@ def _task1_comparisons(recipes: list[tuple[str, Run, str, str]]) -> list[dict]:
 
 
 def render(runs: dict[str, Run], output_dir: Path) -> dict:
-    """Save the five Task 1 and 2 figures and return their numerical audit trail."""
+    """渲染任务 1 和任务 2 的图表和统计数据。
+    Args:
+        runs (dict[str, Run]): 运行记录字典。
+        output_dir (Path): 输出目录。
+    Returns:
+        dict: 任务 1 和任务 2 的统计数据。
+    """
     pair_runs = [run for run in runs.values() if "train_pairs" in run.config.get("training", {})]
     task1 = [run for run in pair_runs if "margin" not in run.config]
     task2 = [run for run in pair_runs if "margin" in run.config and run.metrics]

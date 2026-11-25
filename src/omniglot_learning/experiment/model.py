@@ -6,7 +6,15 @@ from torch.nn import functional as F
 
 
 def conv_norm(in_channels: int, out_channels: int, kernel: int, stride: int = 1) -> nn.Sequential:
-    """构建保留空间对齐的卷积和批归一化。"""
+    """构建保留空间对齐的卷积和批归一化。
+    Args:
+        in_channels (int): 输入通道数。
+        out_channels (int): 输出通道数。
+        kernel (int): 卷积核大小。
+        stride (int): 卷积步长。
+    Returns:
+        nn.Sequential: 卷积和批归一化的组合。
+    """
     padding = kernel // 2
     block = nn.Sequential(
         nn.Conv2d(in_channels, out_channels, kernel, stride, padding, bias=False),
@@ -19,7 +27,12 @@ class ResidualBlock(nn.Module):
     """两层卷积的残差块，尺寸变化时投影捷径分支。"""
 
     def __init__(self, in_channels: int, out_channels: int, stride: int) -> None:
-        """在第一层卷积和捷径上使用相同的下采样步长。"""
+        """在第一层卷积和捷径上使用相同的下采样步长。
+        Args:
+            in_channels (int): 输入通道数。
+            out_channels (int): 输出通道数。
+            stride (int): 第一层卷积的步长。
+        """
         super().__init__()
         self.conv1 = conv_norm(in_channels, out_channels, 3, stride)
         self.conv2 = conv_norm(out_channels, out_channels, 3)
@@ -29,7 +42,12 @@ class ResidualBlock(nn.Module):
             self.skip = conv_norm(in_channels, out_channels, 1, stride)
 
     def forward(self, images: torch.Tensor) -> torch.Tensor:
-        """计算卷积分支与捷径之和，再施加 ReLU。"""
+        """计算卷积分支与捷径之和，再施加 ReLU。
+        Args:
+            images (torch.Tensor): [batch, channel, height, width] 图像。
+        Returns:
+            torch.Tensor: [batch, channel, height, width] 输出特征。
+        """
         features = self.conv1(images)
         activations = F.relu(features)
         residual = self.conv2(activations)
@@ -39,7 +57,7 @@ class ResidualBlock(nn.Module):
 
 
 class SpatialEncoder(nn.Module):
-    """Fuse fine and coarse spatial features, then learn global and local embeddings."""
+    """融合精细和粗略的空间特征，然后学习全局与局部嵌入。"""
 
     def __init__(
         self,
@@ -81,7 +99,12 @@ class SpatialEncoder(nn.Module):
         self.register_buffer("position_cost", cost, persistent=False)
 
     def forward(self, images: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor | None]:
-        """返回每张图的单位全局向量及可选的栅格单位向量。"""
+        """返回每张图的单位全局向量及可选的栅格单位向量。
+        Args:
+            images (torch.Tensor): [batch, channel, height, width] 图像。
+        Returns:
+            tuple[torch.Tensor, torch.Tensor | None]: [batch, feature] 全局�嵌入和 [batch, patch, feature] 局部特征（可选）。
+        """
         stem_features = self.stem(images)
         fine = self.fine(stem_features)
         middle = self.middle(fine)
@@ -106,7 +129,15 @@ class SpatialEncoder(nn.Module):
         query_local: torch.Tensor | None,
         support_local: torch.Tensor | None,
     ) -> torch.Tensor:
-        """为每组任务返回 [query, support] 的成对全局与局部融合分数。"""
+        """为每组任务返回 [query, support] 的成对全局与局部融合分数。
+        Args:
+            query (torch.Tensor): [query, feature] 查询嵌入。
+            support (torch.Tensor): [support, feature] 支持嵌入。
+            query_local (torch.Tensor | None): [query, patch, feature] 查询局部特征。
+            support_local (torch.Tensor | None): [support, patch, feature] 支持局部特征。
+        Returns:
+            torch.Tensor: [query, support] 每个候选的得分。
+        """
         global_scores = query @ support.transpose(-2, -1)
         if query_local is None or support_local is None:
             return global_scores
@@ -134,7 +165,12 @@ class SpatialEncoder(nn.Module):
         return scores
 
     def training_logits(self, embeddings: torch.Tensor) -> torch.Tensor:
-        """使用单位类别权重计算训练辅助头的余弦 logits。"""
+        """使用单位类别权重计算训练辅助头的余弦 logits。
+        Args:
+            embeddings (torch.Tensor): [batch, feature] 全局嵌入。
+        Returns:
+            torch.Tensor: [batch, classes] 每个候选的 logits。
+        """
         class_weights = F.normalize(self.classifier.weight, dim=-1)
         cosine_scores = F.linear(embeddings, class_weights)
         logits = 24.0 * cosine_scores

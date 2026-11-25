@@ -8,7 +8,17 @@ from statistics import NormalDist
 
 
 def wilson_interval(correct: int, total: int) -> tuple[float, float]:
-    """用二项比例的 Wilson 得分公式计算 95% 区间。"""
+    """用二项比例的 Wilson 得分公式计算 95% 区间。
+    
+    Args:
+        correct (int): 正确预测的数量。
+        total (int): 测试样本总数。
+
+    Returns:
+        tuple[float, float]: 置信区间的下限和上限，
+            取值范围为 [0.0, 1.0]。
+    
+    """
     z = NormalDist().inv_cdf(0.975)
     proportion = correct / total
     z_squared = z * z
@@ -22,7 +32,16 @@ def wilson_interval(correct: int, total: int) -> tuple[float, float]:
 
 
 def exact_mcnemar(gains: int, losses: int) -> tuple[float | None, float]:
-    """对判定变化的样本施加二项零假设，计算双侧精确 p 值。"""
+    """对判定变化的样本施加二项零假设，计算双侧精确 p 值。
+    
+    Args:
+        gains (int): 从错误到正确的样本数。
+        losses (int): 从正确到错误的样本数。
+
+    Returns:
+        tuple[float | None, float]: 双侧精确 p 值和它的以 10 为底的对数。
+        当 p 值小于浮点数表示范围时，返回 None 作为 p 值，并保留它的数量级。
+    """
     discordant = gains + losses
     tail = sum(math.comb(discordant, count) for count in range(min(gains, losses) + 1))
     numerator = 2 * tail
@@ -41,6 +60,12 @@ def alphabet_permutation(deltas: list[int]) -> float:
 
     同字母表内的差值一起翻转。累计每个可能总差值出现的次数，
     与直接枚举所有符号组合等价，也适用于有 50 个字母表的闭集。
+
+    Args:
+        deltas (list[int]): 每个字母表的正确数差值，正数表示候选模型比基线模型更好。
+
+    Returns:
+        float: 双侧精确 p 值。
     """
     observed = abs(sum(deltas))
     frequencies = Counter({0: 1})
@@ -57,7 +82,15 @@ def alphabet_permutation(deltas: list[int]) -> float:
 
 
 def read_trials(run_dir: Path) -> tuple[str, list[tuple[tuple, str, bool]]]:
-    """检查归档计数，保留逐题匹配键、字母表及答对状态。"""
+    """检查归档计数，保留逐题匹配键、字母表及答对状态。
+    
+    Args:
+        run_dir (Path): 测试归档的路径。
+
+    Returns:
+        tuple[str, list[tuple[tuple, str, bool]]]: 测试协议（one-shot 或 closed-set）和逐题结果列表，
+            每题包含唯一标识符、字母表和答对状态。
+    """
     prediction_file = run_dir / "predictions.json"
     predictions = json.loads(prediction_file.read_text(encoding="utf-8"))
     metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
@@ -111,7 +144,15 @@ def read_trials(run_dir: Path) -> tuple[str, list[tuple[tuple, str, bool]]]:
 
 
 def compare_runs(baseline: Path, candidate: Path) -> dict:
-    """逐题核对测试身份与顺序，再报告同题的变化和分字母表检验。"""
+    """逐题核对测试身份与顺序，再报告同题的变化和分字母表检验。
+    
+    Args:
+        baseline (Path): 基线模型的测试归档。
+        candidate (Path): 候选模型的测试归档。
+
+    Returns:
+        dict: 两组归档的比较结果，包括总体准确率、Wilson 区间、McNemar 检验和字母表置换检验。
+    """
     base_protocol, base_trials = read_trials(baseline)
     new_protocol, new_trials = read_trials(candidate)
     if base_protocol != new_protocol or len(base_trials) != len(new_trials):

@@ -31,7 +31,14 @@ T2_43 = ("course-seed-repeat/task2-seed43-90k/model-margin-1.5_20261123-091028",
 
 
 def _find_report_run(runs: dict[str, Run], historical_key: str, batch_job: str) -> Run:
-    """为主表和逐题对照选择已归档的报告组，或独立批次中的对应组。"""
+    """为主表和逐题对照选择已归档的报告组，或独立批次中的对应组。
+    Args:
+        runs (dict[str, Run]): 加载的运行记录。
+        historical_key (str): 历史归档的键。
+        batch_job (str): 批次任务的路径。
+    Returns:
+        Run: 选中的运行记录。
+    """
     if historical_key in runs:
         return runs[historical_key]
     matches = []
@@ -45,7 +52,12 @@ def _find_report_run(runs: dict[str, Run], historical_key: str, batch_job: str) 
 
 
 def describe_dataset(data_dir: Path) -> dict:
-    """按原始 PNG 目录计数字母表、字符和手写版本。"""
+    """按原始 PNG 目录计数字母表、字符和手写版本。
+    Args:
+        data_dir (Path): 包含原始图片的目录。
+    Returns:
+        dict: 数据集的统计信息。
+    """
     images_by_source = {}
     alphabets = 0
     class_sizes = []
@@ -82,7 +94,15 @@ def describe_dataset(data_dir: Path) -> dict:
 
 
 def plot_protocols(one_shot: Run, closed_set: Run, dataset: dict, output_dir: Path) -> dict:
-    """按图像计数画出两种可用范围及各划分涉及的类别数。"""
+    """按图像计数画出两种可用范围及各划分涉及的类别数。
+    Args:
+        one_shot (Run): 任务 2 的归档。
+        closed_set (Run): 任务 4-II 的归档。
+        dataset (dict): 数据集的统计信息。
+        output_dir (Path): 输出目录。
+    Returns:
+        dict: 绘图结果。
+    """
     figure, axes = plt.subplots(2, 1, figsize=(WIDTH, 3.45), layout="constrained")
     image_axis, class_axis = axes
     labels = ("Unseen-character split", "Closed-set split")
@@ -145,7 +165,14 @@ def plot_protocols(one_shot: Run, closed_set: Run, dataset: dict, output_dir: Pa
 
 
 def plot_main_comparison(runs: dict[str, Run], output_dir: Path) -> list[dict]:
-    """绘出共同 400 题的精度区间和 MPS 代表运行的实测成本。"""
+    """绘出共同 400 题的精度区间和 MPS 代表运行的实测成本。
+    Args:
+        runs (dict[str, Run]): 加载的运行记录。
+        output_dir (Path): 输出目录。
+
+    Returns:
+        list[dict]: 绘图结果。
+    """
     figure, (accuracy_axis, time_axis) = plt.subplots(
         1, 2, figsize=(WIDTH, 3.05), width_ratios=(1, 1.2), layout="constrained",
     )
@@ -203,7 +230,13 @@ def plot_main_comparison(runs: dict[str, Run], output_dir: Path) -> list[dict]:
 
 
 def plot_paired_results(rows: list[tuple[int, str, Run, Run]], output_dir: Path) -> list[dict]:
-    """核对测试身份后，画出任务 2 到任务 3 的逐题变化及分字母表差异。"""
+    """核对测试身份后，画出任务 2 到任务 3 的逐题变化及分字母表差异。
+    Args:
+        rows (list[tuple[int, str, Run, Run]]): 逐题对比数据。
+        output_dir (Path): 输出目录。
+    Returns:
+        list[dict]: 绘图结果。
+    """
     figure, (changes, heatmap) = plt.subplots(
         2, 1, figsize=(WIDTH, 4.45), height_ratios=(1.12, 1), layout="constrained",
     )
@@ -260,7 +293,14 @@ def plot_paired_results(rows: list[tuple[int, str, Run, Run]], output_dir: Path)
 
 
 def render_error_examples(runs: dict[str, Run], data_dir: Path, output_dir: Path) -> list[dict]:
-    """用原始 PNG 展示改对、改错及共同错误各一题，按测试顺序选例。"""
+    """用原始 PNG 展示改对、改错及共同错误各一题，按测试顺序选例。
+    Args:
+        runs (dict[str, Run]): 加载的运行记录。
+        data_dir (Path): 包含原始图片的目录。
+        output_dir (Path): 输出目录。
+    Returns:
+        list[dict]: 绘图结果。
+    """
     trials_task2 = runs["Task 2"].read_predictions()["trials"]
     trials_task3 = runs["Task 3 B"].read_predictions()["trials"]
     episode_file = files("omniglot_learning.common").joinpath("lake_test_episodes.json")
@@ -325,7 +365,14 @@ def render_error_examples(runs: dict[str, Run], data_dir: Path, output_dir: Path
 
 
 def render(runs: dict[str, Run], data_dir: Path, output_dir: Path) -> dict:
-    """生成主结果与代表错例，并返回可审计的原始计数。"""
+    """生成主结果与代表错例，并返回可审计的原始计数。
+    Args:
+        runs (dict[str, Run]): 加载的运行记录。
+        data_dir (Path): 包含原始图片的目录。
+        output_dir (Path): 输出目录。
+    Returns:
+        dict: 绘图结果。
+    """
     dataset = describe_dataset(data_dir)
     main_runs = {}
     for label, keys in MAIN_RUNS.items():

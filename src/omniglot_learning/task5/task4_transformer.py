@@ -20,7 +20,12 @@ WEIGHT_DECAYS = (1e-4, 5e-4)
 
 
 def _read_cnn_runs(runs: dict[str, Run]) -> dict[tuple[str, int, float], Run]:
-    """按协议、种子和权重衰减定位有完整结果的 28 像素 CNN 运行。"""
+    """按协议、种子和权重衰减定位有完整结果的 28 像素 CNN 运行。
+    Args:
+        runs (dict[str, Run]): 运行记录字典。
+    Returns:
+        dict[tuple[str, int, float], Run]: 按协议、种子和权重衰减分组的 CNN 运行。
+    """
     groups = {}
     for run in runs.values():
         config = run.config
@@ -50,7 +55,12 @@ def _read_cnn_runs(runs: dict[str, Run]) -> dict[tuple[str, int, float], Run]:
 
 
 def _run_metrics(run: Run) -> dict:
-    """从验证权重对应的指标和逐轮日志读取识别结果与运行成本。"""
+    """从验证权重对应的指标和逐轮日志读取识别结果与运行成本。
+    Args:
+        run (Run): 运行记录。
+    Returns:
+        dict: 运行指标。
+    """
     selected = run.validation
     selected_epoch = selected["best_epoch"]
     selected_row = next(row for row in run.history if int(row["epoch"]) == selected_epoch)
@@ -78,7 +88,12 @@ def _run_metrics(run: Run) -> dict:
 
 
 def _plot_cnn_learning(one_shot: Run, closed_set: Run, output_dir: Path) -> None:
-    """分面绘制两套验证协议。只在线性头任务里显示同指标的训练曲线。"""
+    """分面绘制两套验证协议。只在线性头任务里显示同指标的训练曲线。
+    Args:
+        one_shot (Run): 一_shot 运行记录。
+        closed_set (Run): 闭集运行记录。
+        output_dir (Path): 输出目录。
+    """
     figure = Figure(figsize=(WIDTH, 2.65), layout="constrained")
     axes = figure.subplots(1, 2)
     titles = ("(a) Unseen characters · 20-way 1-shot", "(b) Closed set · 1,623 classes")
@@ -114,7 +129,12 @@ def _plot_cnn_learning(one_shot: Run, closed_set: Run, output_dir: Path) -> None
 
 
 def _weight_decay_results(cnns: dict[tuple[str, int, float], Run]) -> dict:
-    """比较同种子的两档权重衰减，保留各次实际计数和配对差。"""
+    """比较同种子的两档权重衰减，保留各次实际计数和配对差。
+    Args:
+        cnns (dict[tuple[str, int, float], Run]): 按协议、种子和权重衰减分组的 CNN 运行。
+    Returns:
+        dict: 权重衰减比较结果。
+    """
     result = {}
     for protocol in ("one-shot", "closed-set"):
         comparisons = []
@@ -139,7 +159,11 @@ def _weight_decay_results(cnns: dict[tuple[str, int, float], Run]) -> dict:
 
 
 def _plot_weight_decay(results: dict, output_dir: Path) -> None:
-    """给出每种子的绝对变化及算术平均。正负方向保留在横轴上。"""
+    """给出每种子的绝对变化及算术平均。正负方向保留在横轴上。
+    Args:
+        results (dict): 权重衰减比较结果。
+        output_dir (Path): 输出目录。
+    """
     figure = Figure(figsize=(WIDTH, 2.75), layout="constrained")
     figure.suptitle("Weight decay increased from 0.0001 to 0.0005")
     axes = figure.subplots(1, 3, sharey=True)
@@ -175,7 +199,12 @@ def _plot_weight_decay(results: dict, output_dir: Path) -> None:
 
 
 def _closed_set_errors(run: Run) -> dict:
-    """按真实字母表归并错分，按真实类到预测类记录有向混淆。"""
+    """按真实字母表归并错分，按真实类到预测类记录有向混淆。
+    Args:
+        run (Run): 运行记录。
+    Returns:
+        dict: 闭集错误统计。
+    """
     trials = run.read_predictions()["trials"]
     support = Counter()
     errors = Counter()
@@ -234,7 +263,12 @@ def _closed_set_errors(run: Run) -> dict:
 
 
 def _alphabet_label(alphabet: str) -> str:
-    """缩短目录名。完整名称和分母保留在归档摘要。"""
+    """缩短目录名。完整名称和分母保留在归档摘要。
+    Args:
+        alphabet (str): 字母表目录名。
+    Returns:
+        str: 可读的图注。
+    """
     if alphabet == "Ge_ez":
         return "Ge'ez"
     if alphabet == "Malay_(Jawi_-_Arabic)":
@@ -245,7 +279,12 @@ def _alphabet_label(alphabet: str) -> str:
 
 
 def _class_label(class_name: str) -> str:
-    """把字母表和字符编号组织成可读的图注。"""
+    """把字母表和字符编号组织成可读的图注。
+    Args:
+        class_name (str): 类名，形如 "alphabet/characterNN"。
+    Returns:
+        str: 可读的图注。
+    """
     alphabet, character = class_name.split("/")
     short_character = character.removeprefix("character")
     label = f"{_alphabet_label(alphabet)} {short_character}"
@@ -253,7 +292,13 @@ def _class_label(class_name: str) -> str:
 
 
 def _plot_closed_set_errors(result: dict, run: Run, data_dir: Path, output_dir: Path) -> None:
-    """将高错误率字母表、全体错误流向和真实错例图像放在同一图件。"""
+    """将高错误率字母表、全体错误流向和真实错例图像放在同一图件中。
+    Args:
+        result (dict): 闭集错误统计结果。
+        run (Run): 运行记录。
+        data_dir (Path): 数据目录。
+        output_dir (Path): 输出目录。
+    """
     figure = Figure(figsize=(WIDTH, 4.15), layout="constrained")
     grid = figure.add_gridspec(2, 2, width_ratios=(1.45, 1.0), height_ratios=(0.70, 2.30))
     alphabet_axis = figure.add_subplot(grid[:, 0])
@@ -305,7 +350,13 @@ def _plot_closed_set_errors(result: dict, run: Run, data_dir: Path, output_dir: 
 
 
 def _read_transformer_runs(runs: dict[str, Run], cnn: Run) -> dict[str, Run]:
-    """保留闭集 Transformer 的十个既定设置，核对与 CNN 共用的划分指纹。"""
+    """保留闭集 Transformer 的十个既定设置，核对与 CNN 共用的划分指纹。
+    Args:
+        runs (dict[str, Run]): 运行记录字典。
+        cnn (Run): CNN 对照运行。
+    Returns:
+        dict[str, Run]: Transformer 对照运行。
+    """
     selected = {"cnn": cnn}
     for run in runs.values():
         if not run.key.startswith("task-t/") or not run.metrics:
@@ -348,7 +399,13 @@ TRANSFORMER_PANELS = (
 
 
 def _plot_transformer_ablations(results: dict, output_dir: Path) -> None:
-    """并列显示四个比较阶段。相同设置可出现在多个阶段作为共同基线。"""
+    """并列显示四个比较阶段。相同设置可出现在多个阶段作为共同基线。
+    Args:
+        results (dict): Transformer 对照运行指标。
+        output_dir (Path): 输出目录。
+    Returns:
+        None
+    """
     figure = Figure(figsize=(WIDTH, 4.45), layout="constrained")
     axes = figure.subplots(2, 2, sharex=True)
     for axis, (title, rows) in zip(axes.flat, TRANSFORMER_PANELS, strict=True):
@@ -376,7 +433,13 @@ def _plot_transformer_ablations(results: dict, output_dir: Path) -> None:
 
 
 def _plot_transformer_tradeoffs(results: dict, output_dir: Path) -> None:
-    """给出通用基线和较强设置的准确率、参数量及实际训练成本。"""
+    """给出通用基线和较强设置的准确率、参数量及实际训练成本。
+    Args:
+        results (dict): Transformer 对照运行指标。
+        output_dir (Path): 输出目录。
+    Returns:
+        None
+    """
     settings = (
         ("cnn", "CNN"),
         ("transformer", "Patch ViT · CLS"),
@@ -421,7 +484,14 @@ def _plot_transformer_tradeoffs(results: dict, output_dir: Path) -> None:
 
 
 def render(runs: dict[str, Run], data_dir: Path, output_dir: Path) -> dict:
-    """绘制图 11—15，并返回可逐项追溯到原运行目录的报告数据。"""
+    """绘制图 11—15，并返回可逐项追溯到原运行目录的报告数据。
+    Args:
+        runs (dict[str, Run]): 运行记录字典。
+        data_dir (Path): 数据目录。
+        output_dir (Path): 输出目录。
+    Returns:
+        dict: 汇总报告数据。
+    """
     cnns = _read_cnn_runs(runs)
     one_shot = cnns[("one-shot", 42, 5e-4)]
     closed = cnns[("closed-set", 42, 5e-4)]

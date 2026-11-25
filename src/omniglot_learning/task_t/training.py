@@ -32,12 +32,23 @@ class TranslatedTrainingDataset(Dataset):
             self.offsets.append((dx, dy))
 
     def __len__(self) -> int:
-        """返回原训练图像数，每个索引仍对应一张图像。"""
+        """返回原训练图像数，每个索引仍对应一张图像。
+        
+        Returns:
+            int: 原训练图像数。
+        """
         image_count = len(self.dataset)
         return image_count
 
     def __getitem__(self, index: int) -> tuple[torch.Tensor, int]:
-        """移动笔画，边界处补零值背景并保持原类别标签。"""
+        """移动笔画，边界处补零值背景并保持原类别标签。
+        
+        Args:
+            index (int): 图像索引。
+
+        Returns:
+            tuple[torch.Tensor, int]: 移动后的图像和对应的类别标签。
+        """
         image, target = self.dataset[index]
         dx, dy = self.offsets[index]
         if dx == 0 and dy == 0:
