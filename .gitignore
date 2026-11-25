@@ -10,6 +10,9 @@
 *.ckpt
 *.safetensors
 *.zip
+*.[Dd][Oo][Cc][Xx]
+*.[Pp][Dd][Ff]
+*.[Pp][Pp][Tt][Xx]
 
 # Python environments, caches and build outputs
 .venv/
