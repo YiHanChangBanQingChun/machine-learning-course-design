@@ -8,7 +8,7 @@ from PIL import Image
 import torch
 from torch.nn import functional as F
 
-from omniglot_learning.common.data import WAYS, Corpus, Split, load_data
+from omniglot_learning.common.data import ORIGINAL_IMAGE_SIZE, WAYS, Corpus, Split, load_data
 
 IMAGE_SIZE = 40
 
@@ -21,30 +21,47 @@ def load_experiment_data(root: Path, image_size: int = IMAGE_SIZE) -> tuple[Corp
     Returns:
         tuple[Corpus, Split, Split, Split]: 归一化的图像语料库、训练集、验证集和测试集。
     """
-    corpus, train, validation, test = load_data(root, image_size=105)
-    pixels = np.zeros((len(corpus.relative_paths), 1, image_size, image_size), dtype=np.float32)
-    ink_size = round(image_size * 0.85)
-    for index, source in enumerate(corpus.images[:, 0].numpy()):
-        rows, columns = np.nonzero(source >= 0.25)
-        if not rows.size:
-            continue
-        ink_rows = slice(rows.min(), rows.max() + 1)
-        ink_columns = slice(columns.min(), columns.max() + 1)
-        crop = source[ink_rows, ink_columns]
-        height, width = crop.shape
-        scale = ink_size / max(height, width)
-        resized_width = max(1, round(width * scale))
-        resized_height = max(1, round(height * scale))
-        image = Image.fromarray((255 * crop).round().astype(np.uint8))
-        resized = image.resize((resized_width, resized_height), Image.Resampling.LANCZOS)
-        top = (image_size - resized_height) // 2
-        left = (image_size - resized_width) // 2
-        bottom = top + resized_height
-        right = left + resized_width
-        gray_values = np.asarray(resized) / 255.0
-        pixels[index, 0, top:bottom, left:right] = gray_values
-    normalized_corpus = Corpus(torch.from_numpy(pixels), corpus.relative_paths)
+    corpus, train, validation, test = load_data(root, image_size=ORIGINAL_IMAGE_SIZE)
+    image_count = len(corpus.relative_paths)
+    pixels = np.zeros((image_count, 1, image_size, image_size), dtype=np.float32)
+    grayscale_images = corpus.images[:, 0].numpy()
+    for image_index, source in enumerate(grayscale_images):
+        pixels[image_index, 0] = center_ink(source, image_size)
+    image_tensor = torch.from_numpy(pixels)
+    normalized_corpus = Corpus(image_tensor, corpus.relative_paths)
     return normalized_corpus, train, validation, test
+
+
+def center_ink(source: np.ndarray, image_size: int) -> np.ndarray:
+    """按墨迹边界裁剪、等比例缩放，再置于固定大小的黑底画布中央。
+
+    输入是黑底亮笔画的 [H, W] 灰度图。阈值只用于定位墨迹边界，
+    裁剪后仍保留框内的原始灰度细节。
+    """
+    pixels = np.zeros((image_size, image_size), dtype=np.float32)
+    rows, columns = np.nonzero(source >= 0.25)
+    if not rows.size:
+        return pixels
+    ink_size = round(image_size * 0.85)
+    ink_rows = slice(rows.min(), rows.max() + 1)
+    ink_columns = slice(columns.min(), columns.max() + 1)
+    crop = source[ink_rows, ink_columns]
+    height, width = crop.shape
+    scale = ink_size / max(height, width)
+    resized_width = max(1, round(width * scale))
+    resized_height = max(1, round(height * scale))
+    scaled_crop = 255 * crop
+    rounded_crop = scaled_crop.round()
+    crop_uint8 = rounded_crop.astype(np.uint8)
+    image = Image.fromarray(crop_uint8)
+    resized = image.resize((resized_width, resized_height), Image.Resampling.LANCZOS)
+    top = (image_size - resized_height) // 2
+    left = (image_size - resized_width) // 2
+    bottom = top + resized_height
+    right = left + resized_width
+    resized_pixels = np.asarray(resized) / 255.0
+    pixels[top:bottom, left:right] = resized_pixels
+    return pixels
 
 
 class TrainEpisodes:
@@ -53,7 +70,6 @@ class TrainEpisodes:
     均匀采样字母表。对于字符数少于 20 的字母表，保留其中所有类别，
     并从其他训练类别中补足剩余名额。
     """
-
 
     def __init__(self, split: Split, queries: int) -> None:
         """索引训练字符、各字符的图像及可补入任务的其他字符。
@@ -85,23 +101,25 @@ class TrainEpisodes:
         Returns:
             tuple[np.ndarray, np.ndarray]: 图像索引和类标。
         """
-        classes = []
-        slots = []
+        episode_classes = []
+        episode_drawers = []
+        drawer_count = self.pictures.shape[1]
+        images_per_class = self.queries + 1
         for selected in rng.integers(len(self.alphabet_classes), size=episodes):
-            alphabet = self.alphabet_classes[selected]
-            if len(alphabet) >= WAYS:
-                classes.append(rng.choice(alphabet, WAYS, replace=False))
+            alphabet_classes = self.alphabet_classes[selected]
+            if len(alphabet_classes) >= WAYS:
+                class_labels = rng.choice(alphabet_classes, WAYS, replace=False)
             else:
-                other = rng.choice(self.other_classes[selected], WAYS - len(alphabet), replace=False)
-                classes.append(np.concatenate((alphabet, other)))
+                missing_classes = WAYS - len(alphabet_classes)
+                other = rng.choice(self.other_classes[selected], missing_classes, replace=False)
+                class_labels = np.concatenate((alphabet_classes, other))
+            episode_classes.append(class_labels)
             # 同一组共用书写槽位，首个槽位作为支持图，其余槽位作为不同笔迹的查询。
-            drawer_count = self.pictures.shape[1]
-            images_per_class = self.queries + 1
             shuffled_drawers = rng.permutation(drawer_count)
             drawers = shuffled_drawers[:images_per_class]
-            slots.append(drawers)
-        labels = np.stack(classes)
-        drawer_slots = np.stack(slots)
+            episode_drawers.append(drawers)
+        labels = np.stack(episode_classes)
+        drawer_slots = np.stack(episode_drawers)
         indices = self.pictures[labels[:, :, None], drawer_slots[:, None, :]]
         return indices, labels
 
@@ -127,19 +145,21 @@ def augment(images: torch.Tensor, strength: float, rotations: torch.Tensor, elas
     shear_y = (0.18 * strength) * noise[4]
     move_x = (0.13 * strength) * noise[5]
     move_y = (0.13 * strength) * noise[6]
-    transforms = torch.stack((
-        cosine * scale_x + sine * shear_y,
-        -sine * scale_y + cosine * shear_x,
-        move_x,
-        sine * scale_x + cosine * shear_y,
-        cosine * scale_y - sine * shear_x,
-        move_y,
-    ), dim=-1).reshape(count, 2, 3)
+    # 先组合旋转、缩放与错切，再将平移写入归一化坐标下的仿射矩阵。
+    coefficient_xx = cosine * scale_x + sine * shear_y
+    coefficient_xy = -sine * scale_y + cosine * shear_x
+    coefficient_yx = sine * scale_x + cosine * shear_y
+    coefficient_yy = cosine * scale_y - sine * shear_x
+    coefficients = torch.stack(
+        (coefficient_xx, coefficient_xy, move_x, coefficient_yx, coefficient_yy, move_y), dim=-1,
+    )
+    transforms = coefficients.reshape(count, 2, 3)
     grid = F.affine_grid(transforms, images.shape, align_corners=False)
     if elastic:
         # 将低分辨率随机位移插值为平滑位移场。
         controls = 2 * torch.rand((count, 2, 4, 4), device=images.device) - 1
         offsets = F.interpolate(controls, size=images.shape[-2:], mode="bicubic", align_corners=False)
-        grid = grid + elastic * offsets.permute(0, 2, 3, 1)
+        offsets = offsets.permute(0, 2, 3, 1)
+        grid = grid + elastic * offsets
     augmented_images = F.grid_sample(images, grid, align_corners=False)
     return augmented_images

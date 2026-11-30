@@ -1,4 +1,4 @@
-"""Train and evaluate the independent 20-way 1-shot Omniglot experiment."""
+"""训练、评估并绘制同字母表 20-way 1-shot 扩展实验。"""
 
 import argparse
 from datetime import datetime, timezone
@@ -9,15 +9,15 @@ import platform
 from statistics import median
 import time
 
-import numpy as np
 import torch
 from torch.nn import functional as F
 
 from omniglot_learning.common.data import WAYS, build_episodes
 from omniglot_learning.common.runtime import describe_data, select_device, write_history, write_json
-from omniglot_learning.experiment.data import IMAGE_SIZE, TrainEpisodes, augment, load_experiment_data
+from omniglot_learning.experiment.data import IMAGE_SIZE, TrainEpisodes, load_experiment_data
 from omniglot_learning.experiment.evaluation import EpisodeEvaluator
 from omniglot_learning.experiment.model import SpatialEncoder
+from omniglot_learning.experiment.training import EPISODE_LOGIT_SCALE, train_epoch
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 VALIDATION_SEED = 1729
@@ -36,72 +36,6 @@ def save_checkpoint(path: Path, payload: dict) -> None:
     temporary_path = path.with_suffix(".tmp")
     torch.save(payload, temporary_path)
     temporary_path.replace(path)
-
-
-def train_epoch(
-    model: SpatialEncoder,
-    images: torch.Tensor,
-    sampler: TrainEpisodes,
-    optimizer: torch.optim.AdamW,
-    config: dict,
-    epoch: int,
-) -> tuple[float, float]:
-    """每步重新抽取训练任务，返回该轮平均损失及查询准确率。"""
-    model.train()
-    rng = np.random.default_rng([config["seed"], epoch])
-    torch.manual_seed(config["seed"] + 10000 + epoch)
-    device = images.device
-    episode_batch = config["episode_batch"]
-    query_count = config["queries"]
-    images_per_class = query_count + 1
-    episode_targets = torch.arange(WAYS, device=device).repeat_interleave(query_count)
-    targets = episode_targets.repeat(episode_batch)
-    total_loss = torch.zeros((), device=device)
-    total_correct = torch.zeros((), device=device)
-    for _ in range(config["steps"]):
-        indices, labels = sampler.sample(rng, episode_batch)
-        # 同一任务的支持、查询图同时旋转，辅助分类头为旋转后的类别使用独立编号。
-        if config["quarter_turns"]:
-            turns = rng.integers(0, 4, size=episode_batch)
-        else:
-            turns = np.zeros(episode_batch, dtype=int)
-        orientation_offset = turns[:, None] * sampler.class_count
-        labels = labels + orientation_offset
-        image_indices = torch.as_tensor(indices.ravel(), device=device)
-        image_batch = images[image_indices]
-        rotations = torch.as_tensor(turns, device=device, dtype=torch.float32) * (math.pi / 2)
-        rotations = rotations.repeat_interleave(WAYS * images_per_class)
-        image_batch = augment(image_batch, config["affine"], rotations, config.get("elastic", 0.0))
-        channels_last = image_batch.contiguous(memory_format=torch.channels_last)
-        features, patches = model(channels_last)
-        grouped = features.reshape(episode_batch, WAYS, images_per_class, -1)
-        support_features = grouped[:, :, 0]
-        query_features = grouped[:, :, 1:].flatten(1, 2)
-        query_patches = None
-        support_patches = None
-        if patches is not None:
-            grouped_patches = patches.reshape(episode_batch, WAYS, images_per_class, *patches.shape[1:])
-            query_patches = grouped_patches[:, :, 1:].flatten(1, 2)
-            support_patches = grouped_patches[:, :, 0]
-        scores = model.similarities(query_features, support_features, query_patches, support_patches)
-        logits = 18.0 * scores.reshape(-1, WAYS)
-        loss = F.cross_entropy(logits, targets, label_smoothing=0.02)
-        if config["aux_weight"]:
-            class_labels = torch.as_tensor(labels, device=device).flatten()
-            image_labels = class_labels.repeat_interleave(images_per_class)
-            class_logits = model.training_logits(features)
-            auxiliary_loss = F.cross_entropy(class_logits, image_labels)
-            loss = loss + config["aux_weight"] * auxiliary_loss
-        optimizer.zero_grad(set_to_none=True)
-        loss.backward()
-        optimizer.step()
-        total_loss += loss.detach()
-        predictions = logits.detach().argmax(dim=-1)
-        total_correct += predictions.eq(targets).sum()
-    mean_loss = float(total_loss / config["steps"])
-    total_queries = config["steps"] * len(targets)
-    accuracy = float(total_correct / total_queries)
-    return mean_loss, accuracy
 
 
 def train(args: argparse.Namespace) -> None:
@@ -149,6 +83,7 @@ def train(args: argparse.Namespace) -> None:
     history = []
     best_epoch = 0
     best_key = (-1, -math.inf)
+    stop_reason = "epoch_limit"
     checkpoint_path = run / "last.pt"
     split_path = run / "split.json"
     if args.resume and split_path.is_file():
@@ -175,24 +110,29 @@ def train(args: argparse.Namespace) -> None:
             "encoder_parameters": sum(p.numel() for n, p in model.named_parameters() if not n.startswith("classifier.")),
             "trainable_parameters": sum(p.numel() for p in model.parameters()),
         })
-    print(f"{run} | {device} | {len(evaluator.indices)} unique validation images", flush=True)
+    print(f"run_dir={run}", flush=True)
+    print(f"{device} | {len(evaluator.indices)} 张不同的验证图像", flush=True)
     for epoch in range(len(history) + 1, config["epochs"] + 1):
         start = time.perf_counter()
-        progress = (epoch - 1) / max(1, config["epochs"] - 1)
-        lr = config["lr"] * (0.1 + 0.9 * (1 + math.cos(math.pi * progress)) / 2)
+        # 首轮使用初始学习率，最后一轮衰减到初值的 10%。
+        decay_epochs = max(1, config["epochs"] - 1)
+        progress = (epoch - 1) / decay_epochs
+        cosine_factor = (1 + math.cos(math.pi * progress)) / 2
+        learning_rate = config["lr"] * (0.1 + 0.9 * cosine_factor)
         for group in optimizer.param_groups:
-            group["lr"] = lr
+            group["lr"] = learning_rate
         loss, train_accuracy = train_epoch(model, images, sampler, optimizer, config, epoch)
         if not math.isfinite(loss):
             raise FloatingPointError(f"Non-finite training loss at epoch {epoch}")
         scores = evaluator.scores(model, images)
         validation = evaluator.summary(scores)
-        validation_logits = (18.0 * scores).flatten(0, 1)
+        # 验证始终使用单视图，以查询级交叉熵作为准确率并列时的选模条件。
+        validation_logits = EPISODE_LOGIT_SCALE * scores.flatten(0, 1)
         validation_targets = evaluator.targets.flatten()
         validation_loss = float(F.cross_entropy(validation_logits, validation_targets))
         seconds = time.perf_counter() - start
         history.append({
-            "epoch": epoch, "loss": loss, "train_accuracy": train_accuracy, "lr": lr,
+            "epoch": epoch, "loss": loss, "train_accuracy": train_accuracy, "lr": learning_rate,
             "validation_correct": validation["correct"], "validation_accuracy": validation["accuracy"],
             "validation_loss": validation_loss, "seconds": seconds,
         })
@@ -213,17 +153,23 @@ def train(args: argparse.Namespace) -> None:
         print(f"epoch {epoch:02d} | train {train_accuracy:.2%} | val {validation['accuracy']:.2%} | "
               f"loss {loss:.4f} | {seconds:.1f}s | best {best_epoch}", flush=True)
         if seconds > config["epoch_budget"]:
+            stop_reason = "epoch_budget"
             print(f"Epoch exceeded the {config['epoch_budget']}s budget. Ending this run.", flush=True)
             break
         if epoch - best_epoch >= config["patience"]:
+            stop_reason = "early_stopping"
             break
     timings = [row["seconds"] for row in history]
+    images_per_class = config["queries"] + 1
+    episodes_per_epoch = config["steps"] * config["episode_batch"]
+    images_per_epoch = episodes_per_epoch * WAYS * images_per_class
     write_json(run / "training.json", {
         "epochs": len(history), "best_epoch": best_epoch, "epoch_seconds_median": median(timings),
         "epoch_seconds_max": max(timings), "total_epoch_seconds": sum(timings),
-        "images_per_epoch": config["steps"] * config["episode_batch"] * WAYS * (config["queries"] + 1),
+        "images_per_epoch": images_per_epoch,
         "steps_per_epoch": config["steps"], "epoch_budget_seconds": config["epoch_budget"],
         "within_epoch_budget": max(timings) <= config["epoch_budget"],
+        "stop_reason": stop_reason,
     })
 
 
@@ -301,10 +247,10 @@ def evaluate(args: argparse.Namespace) -> None:
 
 
 def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
-    """定义同字母表训练及指定视图的评估参数。"""
+    """定义训练、锁定视图评估与归档制图三个阶段的参数。"""
     parser = argparse.ArgumentParser(prog=prog, description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    training = commands.add_parser("train")
+    training = commands.add_parser("train", help="训练共享编码器并用固定验证题选模")
     training.add_argument("--run-dir", "--run", dest="run", type=Path, required=True, help="新训练或续训的归档路径")
     training.add_argument("--data-dir", "--data", dest="data", type=Path, help="训练数据根目录")
     training.add_argument("--device", choices=("auto", "mps", "cpu", "cuda"), default="auto")
@@ -327,13 +273,16 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     training.add_argument("--quarter-turns", action="store_true")
     training.add_argument("--epoch-budget", type=float, default=300)
     training.add_argument("--resume", action="store_true")
-    evaluation = commands.add_parser("evaluate")
+    evaluation = commands.add_parser("evaluate", help="评估指定视图或逐题复核正式测试")
     evaluation.add_argument("--run-dir", "--run", dest="run", type=Path, required=True, help="已有运行的归档路径")
     evaluation.add_argument("--data-dir", "--data", dest="data", type=Path, help="评估时原始数据的新位置")
     evaluation.add_argument("--split", choices=("validation", "test"), required=True)
     evaluation.add_argument("--views", choices=("single", "three", "quarter", "quarter-three"), default="single")
     evaluation.add_argument("--device", choices=("auto", "mps", "cpu", "cuda"), default="cpu")
     evaluation.add_argument("--diagnostic-dir", type=Path, help="正式测试锁定后，另存其它视图的诊断结果")
+    figures = commands.add_parser("figures", help="从训练及评估归档导出 SVG 和 300 dpi PNG")
+    figures.add_argument("--run-dir", "--run", dest="run", type=Path, required=True, help="已有运行的归档路径")
+    figures.add_argument("--data-dir", "--data", dest="data", type=Path, help="绘制测试错例时原始数据的新位置")
     return parser
 
 
@@ -341,20 +290,33 @@ def main(argv: list[str] | None = None, *, prog: str | None = None) -> None:
     """核查参数，再执行训练或评估。"""
     parser = build_parser(prog)
     args = parser.parse_args(argv)
-    if args.command == "train":
-        training_counts = (args.epochs, args.steps, args.patience, args.episode_batch, args.width)
-        if not 1 <= args.queries <= 11 or min(training_counts) < 1:
-            parser.error("Training counts must be positive, with 1–11 distinct queries per class")
-        if not 0 <= args.local_weight <= 1 or min(args.epoch_budget, args.lr) <= 0:
-            parser.error("Local weight must be between 0 and 1, learning rate and time budget must be positive")
-        if args.learned_relation and not args.local_weight:
-            parser.error("The learned relation requires a positive local weight")
-        train(args)
-    else:
-        try:
+    try:
+        if args.command == "train":
+            training_counts = (
+                args.epochs, args.steps, args.patience, args.episode_batch, args.width, args.validation_rounds,
+            )
+            if not 1 <= args.queries <= 11 or min(training_counts) < 1:
+                raise ValueError("训练计数必须为正整数，每类查询图数必须在 1 到 11 之间")
+            positive_values = (args.epoch_budget, args.lr)
+            if any(not math.isfinite(value) or value <= 0 for value in positive_values):
+                raise ValueError("学习率和单轮时间预算必须为有限正数")
+            nonnegative_values = (args.weight_decay, args.aux_weight, args.affine, args.elastic)
+            if any(not math.isfinite(value) or value < 0 for value in nonnegative_values):
+                raise ValueError("权重衰减、辅助损失权重和增强幅度必须为有限非负数")
+            if not 0 <= args.local_weight <= 1:
+                raise ValueError("局部匹配权重必须在 0 到 1 之间")
+            if args.learned_relation and not args.local_weight:
+                raise ValueError("关系头需要正的局部匹配权重")
+            train(args)
+        elif args.command == "evaluate":
             evaluate(args)
-        except (OSError, KeyError, TypeError, ValueError, RuntimeError) as error:
-            parser.error(str(error))
+        else:
+            from .figures import render_figures
+
+            output_dir = render_figures(args.run.resolve(), args.data)
+            print(f"figures={output_dir}", flush=True)
+    except (OSError, KeyError, TypeError, ValueError, RuntimeError) as error:
+        parser.error(str(error))
 
 
 if __name__ == "__main__":

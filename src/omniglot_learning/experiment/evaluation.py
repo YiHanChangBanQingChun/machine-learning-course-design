@@ -1,4 +1,4 @@
-"""Inductive one-shot scoring for the Task 1 episode format."""
+"""在任务 1 的固定候选清单上独立评估每张查询图。"""
 
 import torch
 from torch.nn import functional as F
@@ -10,7 +10,9 @@ from omniglot_learning.experiment.model import SpatialEncoder
 
 class EpisodeEvaluator:
     """缓存固定题目涉及的图像索引，在每道题内独立排序。
-    通过共享嵌入表减少重复编码，支持单视图或三视图模式。
+
+    同一张图在多个情景出现时复用其嵌入。小角度视图在特征层合并，
+    四直角视图在成对相似度层合并。
     """
 
     def __init__(self, episodes: list[Episode]) -> None:
@@ -25,13 +27,17 @@ class EpisodeEvaluator:
             image_indices.update(episode.support_indices)
         indices = sorted(image_indices)
         self.indices = torch.tensor(indices)
-        row_for = {index: row for row, index in enumerate(indices)}
+        embedding_rows = {}
+        for row, image_index in enumerate(indices):
+            embedding_rows[image_index] = row
         query_rows = []
         support_rows = []
         target_rows = []
         for episode in episodes:
-            query_rows.append([row_for[index] for index in episode.query_indices])
-            support_rows.append([row_for[index] for index in episode.support_indices])
+            episode_queries = [embedding_rows[index] for index in episode.query_indices]
+            episode_supports = [embedding_rows[index] for index in episode.support_indices]
+            query_rows.append(episode_queries)
+            support_rows.append(episode_supports)
             target_rows.append(episode.target_indices)
         self.queries = torch.tensor(query_rows)
         self.supports = torch.tensor(support_rows)
@@ -47,7 +53,7 @@ class EpisodeEvaluator:
             images (torch.Tensor): [batch, channel, height, width] 图像。
             views (str): 视图模式，可选 "single"、"three"、"quarter" 或 "quarter-three"。
         Returns:
-            torch.Tensor: 每个候选的得分。
+            torch.Tensor: [episode, query, support] 相似度，越高越匹配。
         """
         model.eval()
         quarter_turns = range(1)
@@ -83,27 +89,33 @@ class EpisodeEvaluator:
             sine = angles.sin()
             zero = torch.zeros_like(cosine)
             coefficients = torch.stack((cosine, -sine, zero, sine, cosine, zero), dim=-1)
-            theta = coefficients.reshape(3, 2, 3)
+            rotation_matrices = coefficients.reshape(3, 2, 3)
         for indices in self.indices.split(128):
-            batch = images[indices.to(images.device)]
+            device_indices = indices.to(images.device)
+            image_batch = images[device_indices]
             if turn:
-                batch = batch.rot90(turn, dims=(-2, -1))
+                image_batch = image_batch.rot90(turn, dims=(-2, -1))
             if use_three_views:
-                repeats = batch.repeat(3, 1, 1, 1)
-                transforms = theta.repeat_interleave(len(batch), dim=0)
+                # 保持视图优先顺序，即整批原图、整批负角、整批正角。
+                batch_size = len(image_batch)
+                repeats = image_batch.repeat(3, 1, 1, 1)
+                transforms = rotation_matrices.repeat_interleave(batch_size, dim=0)
                 grid = F.affine_grid(transforms, repeats.shape, align_corners=False)
-                transformed = F.grid_sample(repeats, grid, align_corners=False)
-                encoded, local = model(transformed)
-                global_views = encoded.reshape(3, len(batch), -1)
-                encoded = F.normalize(global_views.mean(dim=0), dim=-1)
-                if local is not None:
-                    local_views = local.reshape(3, len(batch), *local.shape[1:])
-                    local = F.normalize(local_views.mean(dim=0), dim=-1)
+                transformed_images = F.grid_sample(repeats, grid, align_corners=False)
+                global_embeddings, local_descriptors = model(transformed_images)
+                global_views = global_embeddings.reshape(3, batch_size, -1)
+                mean_embeddings = global_views.mean(dim=0)
+                global_embeddings = F.normalize(mean_embeddings, dim=-1)
+                if local_descriptors is not None:
+                    patch_shape = local_descriptors.shape[1:]
+                    local_views = local_descriptors.reshape(3, batch_size, *patch_shape)
+                    mean_descriptors = local_views.mean(dim=0)
+                    local_descriptors = F.normalize(mean_descriptors, dim=-1)
             else:
-                encoded, local = model(batch)
-            embeddings.append(encoded.cpu())
-            if local is not None:
-                patches.append(local.cpu())
+                global_embeddings, local_descriptors = model(image_batch)
+            embeddings.append(global_embeddings.cpu())
+            if local_descriptors is not None:
+                patches.append(local_descriptors.cpu())
         all_embeddings = torch.cat(embeddings)
         all_patches = None
         if patches:
@@ -124,7 +136,8 @@ class EpisodeEvaluator:
             patches (torch.Tensor | None): [batch, patch, feature] 局部特征。
             device (torch.device): 计算设备。
         Returns:
-            torch.Tensor: 每个候选的得分。"""
+            torch.Tensor: [episode, query, support] 每个候选的得分。
+        """
         score_batches = []
         for start in range(0, len(self.episodes), 8):
             group = slice(start, start + 8)
@@ -149,7 +162,8 @@ class EpisodeEvaluator:
         Returns:
             dict: 总体正确数、准确率和分字母表计数。
         """
-        correct = scores.argmax(dim=-1).eq(self.targets)
+        predicted_classes = scores.argmax(dim=-1)
+        correct = predicted_classes.eq(self.targets)
         count = int(correct.sum())
         total = correct.numel()
         rate = count / total
@@ -177,8 +191,10 @@ class EpisodeEvaluator:
         trials = []
         for episode, run_scores in zip(self.episodes, scores.tolist(), strict=True):
             support_paths = [corpus.relative_paths[index] for index in episode.support_indices]
-            for query, target, similarities in zip(episode.query_indices, episode.target_indices, run_scores, strict=True):
+            queries = zip(episode.query_indices, episode.target_indices, run_scores, strict=True)
+            for query, target, similarities in queries:
                 predicted = max(range(len(similarities)), key=similarities.__getitem__)
+                # 保留和历史归档一致的距离字段，便于任务 5 重用逐题判定。
                 distances = [1.0 - score for score in similarities]
                 trial = {
                     "run": episode.run,

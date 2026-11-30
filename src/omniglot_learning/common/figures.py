@@ -6,6 +6,7 @@ from pathlib import Path
 
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
+from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
 from matplotlib.ticker import MaxNLocator
 from torch import Tensor
@@ -54,6 +55,121 @@ def draw_glyph(axis: Axes, pixels: Tensor) -> None:
     for spine in axis.spines.values():
         spine.set_color(GRID)
         spine.set_linewidth(0.6)
+
+
+def select_example_trial(trials: list[dict]) -> tuple[int, dict]:
+    """从原顺序选择第一个错例。所有预测均正确时选第一题。"""
+    if not trials:
+        raise ValueError("逐题归档中没有可绘制的记录")
+    for index, trial in enumerate(trials):
+        if trial["target"] != trial["prediction"]:
+            return index, trial
+    return 0, trials[0]
+
+
+def plot_one_shot_episode(
+    output_dir: Path,
+    trial_index: int,
+    trial: dict,
+    query_image: Tensor,
+    support_images: list[Tensor],
+    candidate_scores: list[float],
+    score_label: str,
+) -> None:
+    """用任务 1 的布局绘制一张查询图、20 张候选图及归档得分。
+
+    Args:
+        output_dir: 图件输出目录。
+        trial_index: 该题在测试归档中的零基位置。
+        trial: 归档中的字母表、书写编号、真实及预测候选位置。
+        query_image: 送入模型预处理后的查询图。
+        support_images: 按原题顺序排列的支持图。
+        candidate_scores: 与支持图顺序一致的归档得分。
+        score_label: 图注中用于区分同类概率与相似度的说明。
+    """
+    figure = Figure(figsize=(7.3, 5.0))
+    # 左侧跨四行显示查询图，右侧每行排列五张候选图。
+    grid = figure.add_gridspec(
+        4, 6, left=0.065, right=0.97, bottom=0.15, top=0.83,
+        width_ratios=[1.25, 1, 1, 1, 1, 1], wspace=0.28, hspace=0.62,
+    )
+    query_axis = figure.add_subplot(grid[:, 0])
+    draw_glyph(query_axis, query_image)
+    query_drawer = trial["query_drawer"]
+    support_drawer = trial["support_drawer"]
+    query_axis.set_title(f"Query\nDrawer {query_drawer}", fontsize=10, pad=5)
+    target = trial["target"]
+    prediction = trial["prediction"]
+    candidates = zip(support_images, candidate_scores, strict=True)
+    for support_position, (support_image, score) in enumerate(candidates):
+        row, column = divmod(support_position, 5)
+        axis = figure.add_subplot(grid[row, column + 1])
+        draw_glyph(axis, support_image)
+        display_index = support_position + 1
+        axis.set_title(f"{display_index:02d} · {score:.4f}", fontsize=8, pad=3)
+        if support_position == target:
+            true_outline = Rectangle(
+                (0, 0), 1, 1, transform=axis.transAxes, linewidth=1.5,
+                edgecolor=BLUE, facecolor="none", clip_on=False, zorder=5,
+            )
+            axis.add_patch(true_outline)
+        if support_position == prediction:
+            predicted_outline = Rectangle(
+                (0.04, 0.04), 0.92, 0.92, transform=axis.transAxes, linewidth=1.4,
+                edgecolor=RUST, facecolor="none", linestyle="--", zorder=6,
+            )
+            axis.add_patch(predicted_outline)
+
+    alphabet = trial["alphabet"].replace("_", " ")
+    display_trial = trial_index + 1
+    outcome = "correct"
+    if target != prediction:
+        outcome = "incorrect"
+    figure.suptitle(
+        f"{alphabet} | 20-way 1-shot test trial {display_trial}",
+        y=0.975, fontsize=13, fontweight="bold",
+    )
+    figure.text(
+        0.5, 0.891, f"Support drawer {support_drawer} · prediction {outcome}",
+        ha="center", color=INK,
+    )
+    handles = [
+        Line2D([0], [0], color=BLUE, linewidth=1.7, label="True match"),
+        Line2D([0], [0], color=RUST, linewidth=1.7, linestyle="--", label="Selected match"),
+    ]
+    figure.legend(handles=handles, loc="lower center", ncol=2, frameon=False, bbox_to_anchor=(0.5, 0.05))
+    figure.text(
+        0.5, 0.032, f"Candidate labels show index and {score_label}.",
+        ha="center", color=INK, fontsize=9,
+    )
+    save_figure(figure, output_dir, "one_shot_episode")
+
+
+def plot_conv1_filters(weights: Tensor, output_dir: Path) -> None:
+    """沿用任务 1 的 4×8 网格和对称色标绘制首层卷积核。"""
+    kernels = weights.detach().cpu()[:32, 0]
+    kernel_count = len(kernels)
+    scale = float(kernels.abs().max())
+    if scale == 0.0:
+        scale = 1.0
+    figure = Figure(figsize=(7.2, 3.8), layout="constrained")
+    axes = figure.subplots(4, 8)
+    for index, axis in enumerate(axes.flat):
+        axis.set_axis_off()
+        if index >= kernel_count:
+            continue
+        kernel = kernels[index].numpy()
+        kernel_image = axis.imshow(
+            kernel, cmap="RdBu_r", vmin=-scale, vmax=scale, interpolation="nearest",
+        )
+    colorbar = figure.colorbar(kernel_image, ax=axes, shrink=0.81, pad=0.024)
+    colorbar.set_label("Weight")
+    kernel_height, kernel_width = kernels.shape[-2:]
+    figure.suptitle(
+        f"First {kernel_count} trained convolution kernels ({kernel_height} × {kernel_width})",
+        fontsize=13,
+    )
+    save_figure(figure, output_dir, "conv1_filters")
 
 
 def diagram_node(

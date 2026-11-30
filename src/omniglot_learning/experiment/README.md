@@ -19,22 +19,32 @@
 
 ## 复现
 
-在仓库根目录用安装了项目依赖的 Python 执行。已有运行直接评估可以逐题复核归档。需要断点续跑时使用原运行路径和 `train --resume`，命令从该目录的配置和 `last.pt` 恢复。
-
-批量复跑三组训练及已锁定的评估协议使用 `bash script/run_experiments.sh experiment`。归档位置和设备设置见[批量复现](../../../README.md#批量复现)。
+在仓库根目录使用已安装项目依赖的 Python。以下以 02 组配方为例，先把 `run_dir` 设为新的运行目录。
 
 ```bash
-# 复核已经归档的正式试验
-omniglot experiment evaluate --device cpu --split test \
-  --views quarter --run-dir runs/experiment/02-local-rotations-seed42
-
-# 用同一配方训练到新目录
-omniglot experiment train --device mps \
-  --run-dir runs/experiment/02-local-rotations-seed42-repeat --seed 42 \
+run_dir="runs/experiment/02-local-rotations-seed42-repeat"
+omniglot experiment train --run-dir "$run_dir" --device mps --seed 42 \
   --image-size 40 --local-weight 0.55 --quarter-turns \
   --queries 2 --steps 100 --epochs 40 --patience 12
+
+for view in single three quarter quarter-three; do
+  omniglot experiment evaluate --run-dir "$run_dir" --device cpu \
+    --split validation --views "$view"
+done
+
+omniglot experiment evaluate --run-dir "$run_dir" --device cpu \
+  --split test --views quarter
+omniglot experiment figures --run-dir "$run_dir"
 ```
 
-最佳权重是 `best.pt`，末轮恢复状态是 `last.pt`。正式测试通过 `metrics.json` 和 `predictions.json` 归档。再次以锁定的四直角设置运行测试时，程序会核对 400 道题的预测位置。正式结果归档后，可用 `evaluate --split test --views single --diagnostic-dir 目录` 单独保存诊断。
+四直角视图是 02 组之前根据验证结果锁定的正式测试设置。对已有的正式归档再次运行同一条测试命令时，程序会逐题核对查询、候选顺序和预测位置。正式测试归档后，可以用 `evaluate --split test --views single --diagnostic-dir 目录` 单独保存单视图诊断。需要断点续跑时，在正式测试前使用原运行路径和 `train --resume`，恢复该目录的配置与 `last.pt`。
 
-具体运行及结果见 [实验记录](EXPERIMENTS.md)。
+批量复跑三组使用 `bash script/run_experiments.sh experiment`，脚本会为各组调用制图阶段。归档位置和设备设置见[批量复现](../../../README.md#批量复现)。
+
+## 归档和图件
+
+- 训练生成 `history.csv`、`validation.json`、`training.json`、最佳权重 `best.pt` 和末轮状态 `last.pt`。正式评估生成 `metrics.json` 和 `predictions.json`。
+- `figures` 把结构图、训练曲线和首层卷积核输出到本次运行的 `figures/`，各有 SVG 和 300 dpi PNG。若归档有多个验证视图，则加绘视图对照；正式测试归档提供逐字母表准确率和 20-way 错例图。
+- 已有运行可直接出图。错例图显示原始书写图经相同预处理后的字形，候选分数为归档的成对相似度。数据移到其他目录时，在 `figures` 命令追加 `--data-dir`。
+
+具体运行及成绩见[实验记录](EXPERIMENTS.md)。

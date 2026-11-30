@@ -1,21 +1,18 @@
 """导出训练曲线、真实测试轮次、卷积核和网络结构图。"""
 
 import csv
-import json
 from pathlib import Path
 
 from matplotlib import rc_context
 from matplotlib.figure import Figure
-from matplotlib.lines import Line2D
-from matplotlib.patches import Rectangle
 from matplotlib.ticker import MaxNLocator
 from torch import Tensor, nn
 
 from ..common.figures import (
-    BLUE, FIGURE_STYLE, GRID, INK, RUST,
+    BLUE, FIGURE_STYLE, GRID, RUST,
     diagram_arrow as _diagram_arrow,
     diagram_node as _diagram_node,
-    draw_glyph as _draw_glyph,
+    plot_conv1_filters, plot_one_shot_episode, read_json, select_example_trial,
     save_figure as _save_figure,
 )
 
@@ -86,112 +83,20 @@ def _plot_history(history_path: Path, output_dir: Path) -> None:
 
 
 def _plot_episode(predictions_path: Path, output_dir: Path, corpus_images: Tensor) -> None:
-    """绘制一张查询图、20 张候选图及其同类概率。
-
-    优先展示首个错误判定。如果所有判定正确，则使用第一条记录。
-
-    Args:
-        predictions_path (Path): 评估导出的 predictions.json 路径。
-        output_dir (Path): 查询和候选示例图的输出目录。
-        corpus_images (Tensor): 按预测记录所用索引排列的预处理图像。
-    """
-    with predictions_path.open(encoding="utf-8") as file:
-        predictions = json.load(file)
-    trials = predictions["trials"]
-    trial_index = 0
-    for index, candidate_trial in enumerate(trials):
-        if candidate_trial["target"] != candidate_trial["prediction"]:
-            trial_index = index
-            break
-    trial = trials[trial_index]
-
-    figure = Figure(figsize=(7.3, 5.0))
-    # 左侧跨四行显示查询图，右侧每行排列五张候选图。
-    grid = figure.add_gridspec(
-        4, 6, left=0.065, right=0.97, bottom=0.15, top=0.83,
-        width_ratios=[1.25, 1, 1, 1, 1, 1], wspace=0.28, hspace=0.62,
+    """用任务 1 归档中的输入图像及同类概率绘制代表测试题。"""
+    predictions = read_json(predictions_path)
+    trial_index, trial = select_example_trial(predictions["trials"])
+    query_image = corpus_images[trial["query_index"]]
+    support_images = [corpus_images[index] for index in trial["support_indices"]]
+    plot_one_shot_episode(
+        output_dir, trial_index, trial, query_image, support_images,
+        trial["probabilities"], "predicted same-class probability",
     )
-    query_axis = figure.add_subplot(grid[:, 0])
-    query_index = trial["query_index"]
-    _draw_glyph(query_axis, corpus_images[query_index])
-    query_drawer = trial["query_drawer"]
-    support_drawer = trial["support_drawer"]
-    query_axis.set_title(f"Query\nDrawer {query_drawer}", fontsize=10, pad=5)
-    target = trial["target"]
-    prediction = trial["prediction"]
-    for support_position, support_index in enumerate(trial["support_indices"]):
-        row, column = divmod(support_position, 5)
-        axis = figure.add_subplot(grid[row, column + 1])
-        _draw_glyph(axis, corpus_images[support_index])
-        probability = trial["probabilities"][support_position]
-        display_index = support_position + 1
-        axis.set_title(f"{display_index:02d} · {probability:.4f}", fontsize=8, pad=3)
-        if support_position == target:
-            true_outline = Rectangle(
-                (0, 0), 1, 1, transform=axis.transAxes, linewidth=1.5,
-                edgecolor=BLUE, facecolor="none", clip_on=False, zorder=5,
-            )
-            axis.add_patch(true_outline)
-        if support_position == prediction:
-            predicted_outline = Rectangle(
-                (0.04, 0.04), 0.92, 0.92, transform=axis.transAxes, linewidth=1.4,
-                edgecolor=RUST, facecolor="none", linestyle="--", zorder=6,
-            )
-            axis.add_patch(predicted_outline)
-
-    alphabet = trial["alphabet"].replace("_", " ")
-    display_trial = trial_index + 1
-    outcome = "correct"
-    if target != prediction:
-        outcome = "incorrect"
-    figure.suptitle(
-        f"{alphabet} | 20-way 1-shot test trial {display_trial}",
-        y=0.975, fontsize=13, fontweight="bold",
-    )
-    figure.text(
-        0.5, 0.891, f"Support drawer {support_drawer} · prediction {outcome}",
-        ha="center", color=INK,
-    )
-    handles = [
-        Line2D([0], [0], color=BLUE, linewidth=1.7, label="True match"),
-        Line2D([0], [0], color=RUST, linewidth=1.7, linestyle="--", label="Selected match"),
-    ]
-    figure.legend(handles=handles, loc="lower center", ncol=2, frameon=False, bbox_to_anchor=(0.5, 0.05))
-    figure.text(
-        0.5, 0.032, "Candidate labels show index and predicted same-class probability.",
-        ha="center", color=INK, fontsize=9,
-    )
-    _save_figure(figure, output_dir, "one_shot_episode")
 
 
 def _plot_conv1_filters(model: nn.Module, output_dir: Path) -> None:
-    """以统一的对称色标绘制第一层卷积的前 32 个核。
-
-    Args:
-        model (nn.Module): 具有 backbone.conv1 权重的已训练孪生网络。
-        output_dir (Path): 卷积核图的输出目录。
-    """
-    weights = model.backbone.conv1.weight.detach().cpu()
-    kernels = weights[:32, 0]
-    scale = float(kernels.abs().max())
-    if scale == 0.0:
-        scale = 1.0
-    figure = Figure(figsize=(7.2, 3.8), layout="constrained")
-    axes = figure.subplots(4, 8)
-    for index, axis in enumerate(axes.flat):
-        kernel = kernels[index].numpy()
-        kernel_image = axis.imshow(
-            kernel, cmap="RdBu_r", vmin=-scale, vmax=scale, interpolation="nearest",
-        )
-        axis.set_axis_off()
-    colorbar = figure.colorbar(kernel_image, ax=axes, shrink=0.81, pad=0.024)
-    colorbar.set_label("Weight")
-    kernel_height, kernel_width = kernels.shape[-2:]
-    figure.suptitle(
-        f"First 32 trained convolution kernels ({kernel_height} × {kernel_width})",
-        fontsize=13,
-    )
-    _save_figure(figure, output_dir, "conv1_filters")
+    """绘制 Koch 编码器第一层卷积的前 32 个核。"""
+    plot_conv1_filters(model.backbone.conv1.weight, output_dir)
 
 
 def _plot_architecture(output_dir: Path, architecture: str) -> None:

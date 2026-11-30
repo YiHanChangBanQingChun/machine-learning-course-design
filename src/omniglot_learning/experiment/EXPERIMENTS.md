@@ -22,3 +22,9 @@
 正式测试的逐题 Wilson 95% 描述性区间为 96.43%–99.15%。MPS 读取相同检查点复算，400 个预测位置与 CPU 归档完全一致。检查结果还覆盖数据指纹、400 题的查询与候选次序、判分及权重有限性。推理使用 850,112 个参数。训练另有分类头，合计 1,837,248 个参数。[正式指标](../../../runs/experiment/02-local-rotations-seed42/metrics.json) · [逐题预测](../../../runs/experiment/02-local-rotations-seed42/predictions.json) · [单视图诊断](../../../runs/experiment/02-local-rotations-seed42/test-single-diagnostic.json) · [复核](../../../runs/experiment/02-local-rotations-seed42/verification.json)
 
 与本项目任务 1 的 90k 加八份仿射归档逐题对照，304/400 提升至 393/400，共 90 题由错变对、1 题由对变错，十个字母表的净正确数均提高。按字母表分组的双侧置换检验 p = 0.00195。Koch 论文只报告汇总准确率，对它的比较为论文数值差。[任务 1 配对统计](../../../runs/experiment/02-local-rotations-seed42/comparison-task1-affine.json)
+
+## 2026-11-30 独立复跑及制图
+
+[04-local-rotations-seed42-repeat-20261130](../../../runs/experiment/04-local-rotations-seed42-repeat-20261130) 于北京时间 09:44:59 启动，采用 02 组同一配方。训练用 MPS FP32、PyTorch 2.14.1 和 seed 42，输入 40×40、训练情景批大小 2、每类 1 张支持图和 2 张查询图。每轮 100 步，共处理 12,000 个图像输入，使用在线仿射和四个方向类。训练完成 40 轮，每轮中位数 4.11 秒、最长 4.53 秒，累计 164.94 秒，均含验证。
+
+第 37 轮单视图验证为 2,149/2,400（89.54%）。CPU 复算三视图、四直角、四直角加小角度的验证正确数分别为 2,149、2,163、2,153。按原锁定的四直角设置在 CPU FP32 上正式测试为 **393/400（98.25%）**。本次复跑使用相同种子和测试清单，最佳状态张量、400 题的候选分数及预测位置均与原 02 组逐项一致。[配置](../../../runs/experiment/04-local-rotations-seed42-repeat-20261130/config.json) · [逐轮记录](../../../runs/experiment/04-local-rotations-seed42-repeat-20261130/history.csv) · [正式测试](../../../runs/experiment/04-local-rotations-seed42-repeat-20261130/metrics.json) · [图件目录](../../../runs/experiment/04-local-rotations-seed42-repeat-20261130/figures)

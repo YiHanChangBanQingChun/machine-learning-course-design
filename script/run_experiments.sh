@@ -243,6 +243,10 @@ same_alphabet() {
     run_omniglot experiment evaluate --run-dir "$report_run" --split test --views single \
         --diagnostic-dir "$report_run/diagnostics/single"
 
+    run_omniglot experiment figures --run-dir "$batch_dir/experiment/$global"
+    run_omniglot experiment figures --run-dir "$report_run"
+    run_omniglot experiment figures --run-dir "$batch_dir/experiment/$relation"
+
     # 同一批次有任务 1 仿射基线时，复现两个模型在同一 Lake 清单上的配对比较。
     local baseline_log="$batch_dir/task1/course-90k-affine-amp/train.log"
     if [ -f "$baseline_log" ]; then

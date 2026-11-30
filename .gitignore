@@ -27,3 +27,4 @@ __pycache__/
 # Local settings
 .DS_Store
 .env
+docs/20261126机器学习课记录.md
