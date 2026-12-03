@@ -1,0 +1,255 @@
+﻿#Requires -Version 5.1
+<#
+.SYNOPSIS
+在 Win11 的 CUDA 环境中顺序运行任务 1 的训练、测试和出图。
+.DESCRIPTION
+默认运行 28×28 和 32×32 的三个预算，以及 28×28 的独立配对对照。
+重跑同一命令会续训已有检查点、补齐缺少的输出，并跳过已完成的阶段。
+.EXAMPLE
+.\script\run_task1_win11.ps1
+#>
+[CmdletBinding()]
+param(
+    [string[]]$Case,
+    [ValidateRange(0, 2147483647)]
+    [int]$Seed = 42,
+    [string]$BatchDirectory = 'runs/reproduction/task1-win11',
+    [string]$Python = $env:OMNIGLOT_PYTHON,
+    [switch]$List
+)
+
+$ErrorActionPreference = 'Stop'
+
+function Resolve-Python {
+    param([string]$Requested)
+
+    if ($Requested) {
+        if (Test-Path -LiteralPath $Requested -PathType Leaf) {
+            return (Get-Item -LiteralPath $Requested).FullName
+        }
+        return (Get-Command -Name $Requested -CommandType Application).Source
+    }
+    if ($env:VIRTUAL_ENV) {
+        $candidate = Join-Path $env:VIRTUAL_ENV 'Scripts/python.exe'
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+    }
+    if ($env:CONDA_PREFIX) {
+        $candidate = Join-Path $env:CONDA_PREFIX 'python.exe'
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+    }
+    $win11Python = 'D:\anaconda_env\omniglot-py311\python.exe'
+    if (Test-Path -LiteralPath $win11Python -PathType Leaf) {
+        return $win11Python
+    }
+    $command = Get-Command python, python3 -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if (-not $command) { throw '找不到 Python，请使用 -Python 指定 CUDA 环境的解释器。' }
+    return $command.Source
+}
+
+function Invoke-Task1Stage {
+    param([string[]]$StageArguments, [string]$LogPath)
+
+    $log = [IO.StreamWriter]::new($LogPath, $true)
+    $log.AutoFlush = $true
+    try {
+        $log.WriteLine("`n[$(Get-Date -Format s)] $($StageArguments -join ' ')")
+        # 5.1 会把普通 stderr 转成错误记录。只在调用 Python 的作用域合并输出，
+        # 记录日志的部分仍遇错即停。训练成功与否取决于 Python 的退出码。
+        & {
+            $ErrorActionPreference = 'Continue'
+            & $pythonExe -u -m omniglot_learning task1 @StageArguments 2>&1
+        } | ForEach-Object {
+            $line = [string]$_
+            $log.WriteLine($line)
+            Write-Host $line
+        }
+        $exitCode = $LASTEXITCODE
+    }
+    finally {
+        $log.Dispose()
+    }
+    if ($exitCode -ne 0) {
+        throw "任务 1 命令退出码为 $exitCode。检查日志 $LogPath 后可原命令重跑。"
+    }
+}
+
+function Test-Outputs {
+    param([string]$Directory, [string[]]$Names)
+
+    foreach ($name in $Names) {
+        $path = Join-Path $Directory $name
+        $file = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
+        if ($file -isnot [IO.FileInfo] -or $file.Length -eq 0) { return $false }
+    }
+    return $true
+}
+
+function Find-CheckpointRun {
+    param([string]$JobDirectory)
+
+    # 只有已提交的 checkpoint.pt 可以续训。首轮前退出留下的空目录保留原日志。
+    $checkpointRuns = @(Get-ChildItem -LiteralPath $JobDirectory -Directory -Filter 'run_*' |
+        Where-Object { Test-Outputs $_.FullName 'checkpoint.pt' })
+    if ($checkpointRuns.Count -gt 1) {
+        throw "在 $JobDirectory 找到了多个带检查点的运行目录。使用 -BatchDirectory 指定其他批次目录。"
+    }
+    if ($checkpointRuns.Count -eq 1) { return $checkpointRuns[0].FullName }
+}
+
+function Clear-StageMarker {
+    param([string]$RunDirectory, [string]$Name)
+
+    $path = Join-Path $RunDirectory $Name
+    if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path }
+}
+
+function Invoke-Task1Job {
+    param($Experiment, [string]$SeedDirectory)
+
+    $jobDirectory = Join-Path $SeedDirectory $Experiment.Name
+    [void][IO.Directory]::CreateDirectory($jobDirectory)
+    $options = @('--profile', $Experiment.Profile, '--variant', $Experiment.Variant,
+                 '--device', 'cuda', '--amp', '--batched-pairs', '--seed', "$Seed")
+    if ($Experiment.Independent) { $options += '--independent-train-pairs' }
+
+    # 同一批次的同名组合应使用相同参数，避免混用其他实验的检查点。
+    $manifestPath = Join-Path $jobDirectory 'arguments.json'
+    $manifest = ConvertTo-Json -InputObject $options -Compress
+    if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
+        if ((Get-Content -LiteralPath $manifestPath -Raw) -cne $manifest) {
+            throw "组合 $($Experiment.Name) 的参数已有记录。使用 -BatchDirectory 指定新的批次目录。"
+        }
+    }
+    else {
+        $manifestTemp = "$manifestPath.tmp"
+        Set-Content -LiteralPath $manifestTemp -Value $manifest -Encoding utf8 -NoNewline
+        Move-Item -LiteralPath $manifestTemp -Destination $manifestPath
+    }
+
+    Write-Host "`n[$($Experiment.Name)]"
+    $runDirectory = Find-CheckpointRun $jobDirectory
+    if (-not $runDirectory -or -not (Test-Outputs $runDirectory @('history.csv', '.trained'))) {
+        if ($runDirectory) {
+            Clear-StageMarker $runDirectory '.evaluated'
+            Clear-StageMarker $runDirectory '.plotted'
+            $trainArguments = $options + @('--run-dir', $runDirectory, 'train', '--resume')
+        }
+        else {
+            $runPrefix = Join-Path $jobDirectory 'run'
+            $trainArguments = $options + @('--run-prefix', $runPrefix, 'train')
+        }
+        $trainLog = Join-Path $jobDirectory 'train.log'
+        Invoke-Task1Stage -StageArguments $trainArguments -LogPath $trainLog
+        $runDirectory = Find-CheckpointRun $jobDirectory
+        if (-not $runDirectory -or -not (Test-Outputs $runDirectory 'history.csv')) {
+            throw "训练结束后找不到检查点或轮次日志。检查 $trainLog。"
+        }
+        Set-Content -LiteralPath (Join-Path $runDirectory '.trained') -Value 'ok'
+    }
+
+    # 后两阶段显式指定本组训练目录，避免取到同预设下其他批次的最新权重。
+    $runOptions = $options + @('--run-dir', $runDirectory)
+    $evaluationFiles = @('metrics.json', 'predictions.json')
+    if (-not (Test-Outputs $runDirectory ($evaluationFiles + '.evaluated'))) {
+        Clear-StageMarker $runDirectory '.plotted'
+        $evaluateLog = Join-Path $jobDirectory 'evaluate.log'
+        Invoke-Task1Stage -StageArguments ($runOptions + 'evaluate') -LogPath $evaluateLog
+        if (-not (Test-Outputs $runDirectory $evaluationFiles)) {
+            throw "评估结束后缺少指标或逐题预测。检查 $evaluateLog。"
+        }
+        Set-Content -LiteralPath (Join-Path $runDirectory '.evaluated') -Value 'ok'
+    }
+
+    $figureDirectory = Join-Path $runDirectory 'figures'
+    $figureFiles = foreach ($stem in 'training_curves', 'one_shot_episode', 'conv1_filters', 'siamese_architecture') {
+        "$stem.svg"
+        "$stem.png"
+    }
+    if (-not (Test-Outputs $runDirectory '.plotted') -or -not (Test-Outputs $figureDirectory $figureFiles)) {
+        $figureLog = Join-Path $jobDirectory 'figures.log'
+        Invoke-Task1Stage -StageArguments ($runOptions + 'figures') -LogPath $figureLog
+        if (-not (Test-Outputs $figureDirectory $figureFiles)) {
+            throw "出图结束后缺少图件。检查 $figureLog。"
+        }
+        Set-Content -LiteralPath (Join-Path $runDirectory '.plotted') -Value 'ok'
+    }
+    Write-Host "完成 $runDirectory"
+}
+
+$experiments = @(foreach ($variant in '150k', '30k-affine', '90k-affine') {
+    foreach ($profile in 'course32', 'course') {
+        [pscustomobject]@{
+            Name = "$profile-$variant"
+            Profile = $profile
+            Variant = $variant
+            Independent = $false
+        }
+    }
+})
+$experiments += [pscustomobject]@{
+    Name = 'course-150k-independent'
+    Profile = 'course'
+    Variant = '150k'
+    Independent = $true
+}
+
+if ($List) {
+    $experiments | Format-Table Name, Profile, Variant, Independent
+    return
+}
+if ($Case) {
+    foreach ($name in $Case) {
+        if ($name -notin $experiments.Name) { throw "未知组合 $name。使用 -List 查看组合名。" }
+    }
+    $experiments = $experiments | Where-Object { $_.Name -in $Case }
+}
+
+$projectRoot = Split-Path -Parent $PSScriptRoot
+$pythonExe = Resolve-Python $Python
+if (-not [IO.Path]::IsPathRooted($BatchDirectory)) {
+    $BatchDirectory = Join-Path $projectRoot $BatchDirectory
+}
+$batchRoot = [IO.Path]::GetFullPath($BatchDirectory)
+$seedDirectory = Join-Path $batchRoot "seed-$Seed"
+[void][IO.Directory]::CreateDirectory($seedDirectory)
+
+# 只在批跑期间独占此目录。进程退出后系统会释放锁，保留锁文件即可恢复。
+$lockPath = Join-Path $seedDirectory '.lock'
+$lock = [IO.File]::Open($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::Write, [IO.FileShare]::None)
+$previousEnvironment = @{}
+foreach ($name in 'PATH', 'PYTHONPATH', 'PYTHONHOME', 'PYTHONUTF8', 'MPLBACKEND') {
+    $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+}
+$previousEncoding = [Console]::OutputEncoding
+Push-Location -LiteralPath $projectRoot
+try {
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    $env:PYTHONPATH = Join-Path $projectRoot 'src'
+    $env:PYTHONHOME = $null
+    $env:PYTHONUTF8 = '1'
+    $env:MPLBACKEND = 'Agg'
+    # 直接调用 Conda 的 python.exe 时，Windows 也需要从该环境找到本机 DLL。
+    $pythonRoot = Split-Path -Parent $pythonExe
+    foreach ($folder in 'Library/bin', 'Scripts') {
+        $directory = Join-Path $pythonRoot $folder
+        if (Test-Path -LiteralPath $directory -PathType Container) {
+            $env:PATH = $directory + [IO.Path]::PathSeparator + $env:PATH
+        }
+    }
+    & $pythonExe -c 'import torch; print(torch.cuda.get_device_name(0)) if torch.cuda.is_available() else exit(1)'
+    if ($LASTEXITCODE -ne 0) { throw "当前 Python 无法使用 CUDA。使用 -Python 指定 CUDA 环境的解释器。" }
+
+    Write-Host "批次目录 $seedDirectory"
+    foreach ($experiment in $experiments) {
+        Invoke-Task1Job -Experiment $experiment -SeedDirectory $seedDirectory
+    }
+}
+finally {
+    Pop-Location
+    [Console]::OutputEncoding = $previousEncoding
+    foreach ($name in $previousEnvironment.Keys) {
+        [Environment]::SetEnvironmentVariable($name, $previousEnvironment[$name], 'Process')
+    }
+    $lock.Dispose()
+}

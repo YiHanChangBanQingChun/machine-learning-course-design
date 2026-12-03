@@ -238,6 +238,19 @@ omniglot task1 --profile course32 --variant 150k --device cuda --amp figures
 
 课程要求的 28×28 使用 `--profile course --batched-pairs`。30k 和 90k 各加八份仿射分别用 `--variant 30k-affine` 和 `--variant 90k-affine`。在该 RTX 2050 上，32×32 的两组仿射训练分别实测 71.6 和 223.4 秒／轮，含验证。按固定验证结果选取配置后，再运行正式测试。
 
+#### Win11 Windows PowerShell 5.1 批量跑任务 1
+
+在 Windows PowerShell 5.1 中切到仓库根目录。默认批跑 28×28 和 32×32 各自的 `150k`、`30k-affine`、`90k-affine`，另有 28×28 的 `150k` 独立配对对照。七组均用 seed 42、CUDA AMP 和批量加载。每组依次执行 `train`、`evaluate`、`figures`。[批跑脚本](script/run_task1_win11.ps1)
+
+```powershell
+.\script\run_task1_win11.ps1 -List
+.\script\run_task1_win11.ps1
+```
+
+先跑指定组合时，可用 `-Case course32-150k,course32-90k-affine`。脚本识别已激活的 Python 环境及这台 Win11 上的 `D:\anaconda_env\omniglot-py311\python.exe`。其他安装位置可通过 `-Python` 或 `OMNIGLOT_PYTHON` 指定。
+
+默认结果放在 `runs/reproduction/task1-win11/seed-42/`。每组有单独的参数记录、阶段日志和带时间戳的运行目录。终端中断或命令失败后，重新执行同一命令会从本组检查点续训，补做缺少的阶段，并跳过已完成的阶段。用 `-Seed` 另跑种子，或用 `-BatchDirectory` 建立一批全新的归档。
+
 下面两条 105×105 论文尺寸命令分别启动评分层 L2 对照和有限预算的仿射对照。
 
 ```powershell
