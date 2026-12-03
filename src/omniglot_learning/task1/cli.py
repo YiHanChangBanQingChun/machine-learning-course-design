@@ -7,6 +7,7 @@ from math import isfinite
 from pathlib import Path
 import sys
 
+from ..common.backbone import PAPER_STAGE_SIZES
 from ..common.cli_options import (
     add_execution_options,
     check_run_options,
@@ -20,6 +21,7 @@ from .experiment import Experiment
 PROFILE_CONFIGS = {
     "course": "configs/task1/course.toml",
     "course32": "configs/task1/course32.toml",
+    "paper81": "configs/task1/paper81.toml",
     "paper": "configs/task1/paper.toml",
 }
 
@@ -32,7 +34,7 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     """
     parser = argparse.ArgumentParser(prog=prog, description="Koch 2015 Omniglot 单样本学习复现")
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--profile", choices=PROFILE_CONFIGS, help="课程 28×28、尺寸对照 32×32 或论文 105×105")
+    source.add_argument("--profile", choices=PROFILE_CONFIGS, help="课程 28×28、尺寸对照 32×32 或 81×81、论文 105×105")
     source.add_argument("--config", type=Path, help="自定义 TOML 或以前的实验配置")
     parser.add_argument("--variant", choices=PAPER_VARIANTS, help="为课程版或论文版选择论文表 1 的配对与增强组合")
     parser.add_argument("--amp", action="store_true", help="CUDA FP16 混合精度训练，使用独立的 -amp 运行目录")
@@ -105,8 +107,8 @@ def main(argv: list[str] | None = None, *, prog: str | None = None) -> None:
     if config.legacy_sgd:
         run_directory = run_directory.with_name(f"{run_directory.name}-legacy-sgd")
     if arguments.score_l2 is not None:
-        if config.architecture != "paper105":
-            parser.error("--score-l2 适用于 paper105")
+        if config.architecture not in PAPER_STAGE_SIZES:
+            parser.error("--score-l2 适用于 paper81 或 paper105")
         penalty = arguments.score_l2
         if not isfinite(penalty) or not 0 <= penalty <= 0.1:
             parser.error("--score-l2 需要是 [0, 0.1] 内的有限数值")

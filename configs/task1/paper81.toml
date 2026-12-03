@@ -1,0 +1,13 @@
+# 81×81 尺寸对照。卷积核、通道数和池化位置沿用 Koch 图 4。
+# 末层为 256×3×3，投影到与论文版相同的 4096 维 sigmoid 特征。
+data_dir = "data"
+run_dir = "runs/task1_paper81/150k"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "paper81"
+
+[training]
+# 默认运行 150k 无仿射，其余优化和验证设置沿用任务 1 的默认值。
+train_pairs = 150000
+affine_copies = 0

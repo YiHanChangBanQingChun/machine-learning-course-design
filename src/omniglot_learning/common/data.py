@@ -29,7 +29,7 @@ TRAIN_DRAWERS = tuple(range(1, 13))
 VALIDATION_DRAWERS = tuple(range(13, 17))
 IMAGE_SIZE = 28
 ORIGINAL_IMAGE_SIZE = 105
-SUPPORTED_IMAGE_SIZES = (IMAGE_SIZE, 32, ORIGINAL_IMAGE_SIZE)
+SUPPORTED_IMAGE_SIZES = (IMAGE_SIZE, 32, 81, ORIGINAL_IMAGE_SIZE)
 WAYS = 20
 DRAWER_SLOTS = set(range(1, 21))
 
@@ -141,7 +141,7 @@ def read_image(path: Path, image_size: int) -> np.ndarray:
 
     Args:
         path (Path): 待读取的 105×105 Omniglot 图像路径。
-        image_size (int): 输出边长，取 28、32 或 105。缩图使用双线性插值。
+        image_size (int): 输出边长，取 28、32、81 或 105。缩图使用双线性插值。
 
     Returns:
         np.ndarray: 形状为 (H, W) 的 float32 数组，黑底亮笔画，像素范围为 [0, 1]。
@@ -219,7 +219,7 @@ def load_data(root: Path, image_size: int = IMAGE_SIZE) -> tuple[Corpus, Split, 
 
     Args:
         root (Path): 包含 omniglot-py 的数据目录，或 omniglot-py 目录本身。
-        image_size (int): 课程版为 28，任务 1 的尺寸对照为 32，论文版为 105。
+        image_size (int): 课程版为 28，任务 1 的尺寸对照为 32 或 81，论文版为 105。
 
     Returns:
         tuple[Corpus, Split, Split, Split]: 图像库及依次排列的训练、验证和测试划分。

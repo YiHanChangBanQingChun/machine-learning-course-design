@@ -157,12 +157,13 @@ omniglot task4 --config configs/task4/report_closed_set.toml train
 | --- | --- | --- | --- |
 | **course** | `--profile course`，省略入口时也使用它 | 图像缩放到 28×28，使用 `spatial28`，末层特征图为 256×3×3 | 30k 无增强，最多 200 轮。目录前缀为 `runs/task1_course` |
 | **course32** | `--profile course32` | 32×32 的课程尺寸对照，通道与卷积布局同 `course`，末层特征图为 256×4×4 | 30k 无增强，默认批量读取图像对。用 `--variant 150k` 启动 150k 无增强 |
+| **paper81** | `--profile paper81` | 图像缩放到 81×81，沿用 Koch 图 4 的有效卷积和池化，末层特征图为 256×3×3 | 150k 无仿射，目录前缀为 `runs/task1_paper81/150k` |
 | **paper** | `--profile paper` | 保留原生 105×105，按论文图 4 使用 10／7／4／4 的有效卷积，末层特征图为 256×6×6 | 30k 无增强，最多 200 轮。目录前缀为 `runs/task1_paper/30k` |
 | **spatial** | `--config configs/task1/experiments/spatial.toml` | 与当前 `course` 使用同一个 `spatial28` 网络 | 历史 30k 空间布局对照，最多 30 轮。目录前缀为 `runs/task1_spatial` |
 
 日常课程实验用 `course`，复现 Koch 等（2015）的原尺寸网络用 `paper`。需要复核旧 `spatial` 权重时，使用对应 TOML。更早的 28×28 初版 `valid28` 可通过 [baseline.toml](configs/task1/experiments/baseline.toml) 查阅。[课程配置](configs/task1/course.toml) · [论文配置](configs/task1/paper.toml) · [历史 spatial 配置](configs/task1/experiments/spatial.toml)
 
-`course` 和 `paper` 新运行按 Koch 附录构造共享锚图的正负对，并对每组 one-shot 验证独立抽取字母表。两种预设都使用逐层 SGD 参数组与参数更新量动量。逐层参数、验证题单和书写编号使用本地重建设置。[任务 1 核对](course-audit.md#2026-12-03--任务-1-与-koch-原流程逐项核对)
+任务 1 各预设的新运行按 Koch 附录构造共享锚图的正负对，并对每组 one-shot 验证独立抽取字母表。训练使用逐层 SGD 参数组与参数更新量动量。逐层参数、验证题单和书写编号使用本地重建设置。[任务 1 核对](course-audit.md#2026-12-03--任务-1-与-koch-原流程逐项核对)
 
 ### 检查、训练、评估和出图
 
@@ -215,7 +216,7 @@ omniglot task1 --config configs/task1/experiments/spatial.toml --run-dir runs/ta
 
 ### 改训练规模、增强或评分层 L2
 
-`course`、`course32` 和 `paper` 都支持以下六个 `--variant`。省略时默认 `30k`。仿射组合为每个基础图像对增加八份副本。
+任务 1 的四个 `--profile` 都支持以下六个 `--variant`。`paper81` 默认 `150k`，其余预设默认 `30k`。仿射组合为每个基础图像对增加八份副本。
 
 | 基础对数 | 无增强的选项／每轮对数 | 有增强的选项／每轮对数 |
 | ---: | --- | --- |
@@ -240,7 +241,7 @@ omniglot task1 --profile course32 --variant 150k --device cuda --amp figures
 
 #### Win11 Windows PowerShell 5.1 批量跑任务 1
 
-在 Windows PowerShell 5.1 中切到仓库根目录。默认批跑 28×28 和 32×32 各自的 `150k`、`30k-affine`、`90k-affine`，另有 28×28 的 `150k` 独立配对对照。七组均用 seed 42、CUDA AMP 和批量加载。每组依次执行 `train`、`evaluate`、`figures`。[批跑脚本](script/run_task1_win11.ps1)
+在 Windows PowerShell 5.1 中切到仓库根目录。默认批跑 28×28 和 32×32 各自的 `150k`、`30k-affine`、`90k-affine`，接着跑 28×28 的 `150k` 独立配对对照，最后跑 `paper81-150k`。八组均用 seed 42、CUDA AMP 和批量加载。每组依次执行 `train`、`evaluate`、`figures`。[批跑脚本](script/run_task1_win11.ps1)
 
 ```powershell
 .\script\run_task1_win11.ps1 -List
@@ -248,6 +249,13 @@ omniglot task1 --profile course32 --variant 150k --device cuda --amp figures
 ```
 
 先跑指定组合时，可用 `-Case course32-150k,course32-90k-affine`。脚本优先使用 `-Python` 或 `OMNIGLOT_PYTHON` 指定的解释器，其次使用这台 Win11 上的 `D:\anaconda_env\omniglot-py311\python.exe`，随后才查找已激活的环境和 `PATH`。因此在 Conda `(base)` 终端中也可直接运行，启动时会打印选中的解释器路径。
+
+接续现有批次时，可以用 `-FromCase` 从指定组合开始。下面的命令从 28×28 的 30k 仿射组进入队列，使用原检查点续训，并自动运行后续组合。先退出原来的批跑进程，目录锁会在退出时释放。
+
+```powershell
+.\script\run_task1_win11.ps1 -FromCase course-30k-affine -List
+.\script\run_task1_win11.ps1 -FromCase course-30k-affine
+```
 
 默认结果放在 `runs/reproduction/task1-win11/seed-42/`。每组有单独的参数记录、阶段日志和带时间戳的运行目录。终端中断或命令失败后，重新执行同一命令会从本组检查点续训，补做缺少的阶段，并跳过已完成的阶段。用 `-Seed` 另跑种子，或用 `-BatchDirectory` 建立一批全新的归档。
 

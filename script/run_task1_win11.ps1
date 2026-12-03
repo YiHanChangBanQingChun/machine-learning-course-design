@@ -3,10 +3,12 @@
 .SYNOPSIS
 在 Win11 的 CUDA 环境中顺序运行任务 1 的训练、测试和出图。
 .DESCRIPTION
-默认运行 28×28 和 32×32 的三个预算，以及 28×28 的独立配对对照。
+默认运行 28×28 和 32×32 的三个预算、28×28 独立配对及 81×81 无仿射对照。
 重跑同一命令会续训已有检查点、补齐缺少的输出，并跳过已完成的阶段。
 .EXAMPLE
 .\script\run_task1_win11.ps1
+.EXAMPLE
+.\script\run_task1_win11.ps1 -FromCase course-30k-affine
 #>
 [CmdletBinding()]
 param(
@@ -15,7 +17,8 @@ param(
     [int]$Seed = 42,
     [string]$BatchDirectory = 'runs/reproduction/task1-win11',
     [string]$Python = $env:OMNIGLOT_PYTHON,
-    [switch]$List
+    [switch]$List,
+    [string]$FromCase
 )
 
 $ErrorActionPreference = 'Stop'
@@ -194,16 +197,37 @@ $experiments += [pscustomobject]@{
     Variant = '150k'
     Independent = $true
 }
-
-if ($List) {
-    $experiments | Format-Table Name, Profile, Variant, Independent
-    return
+$experiments += [pscustomobject]@{
+    Name = 'paper81-150k'
+    Profile = 'paper81'
+    Variant = '150k'
+    Independent = $false
 }
-if ($Case) {
+
+if ($Case -and $FromCase) {
+    throw '-Case 和 -FromCase 只能指定其中之一。'
+}
+if ($FromCase) {
+    # 只保留起点及之后的组合。已有检查点由各组合的恢复流程处理。
+    $startIndex = 0
+    while ($startIndex -lt $experiments.Count -and $experiments[$startIndex].Name -ne $FromCase) {
+        $startIndex += 1
+    }
+    if ($startIndex -eq $experiments.Count) {
+        throw "未知起点 $FromCase。使用 -List 查看组合名。"
+    }
+    $lastIndex = $experiments.Count - 1
+    $experiments = @($experiments[$startIndex..$lastIndex])
+}
+elseif ($Case) {
     foreach ($name in $Case) {
         if ($name -notin $experiments.Name) { throw "未知组合 $name。使用 -List 查看组合名。" }
     }
     $experiments = $experiments | Where-Object { $_.Name -in $Case }
+}
+if ($List) {
+    $experiments | Format-Table Name, Profile, Variant, Independent
+    return
 }
 
 $projectRoot = Split-Path -Parent $PSScriptRoot

@@ -11,6 +11,7 @@ from time import perf_counter
 import torch
 from torch import nn
 
+from ..common.backbone import PAPER_STAGE_SIZES
 from ..common.config import TrainingConfig
 from ..common.data import WAYS, build_episodes, load_data, read_image
 from ..common.pairs import PairDataset
@@ -44,7 +45,7 @@ def build_optimizer(model: KochSiamese, config: Config) -> torch.optim.SGD:
     """
     settings = config.training
     parameters = model.parameters()
-    paper_layout = config.architecture == "paper105"
+    paper_layout = config.architecture in PAPER_STAGE_SIZES
     # 新协议在两种分辨率下均采用论文的参数更新量递推。旧协议保留原先的布局差异。
     use_layer_groups = bool(config.layers) or paper_layout or not config.legacy_protocol
     paper_velocity = (paper_layout or not config.legacy_protocol) and not config.legacy_sgd

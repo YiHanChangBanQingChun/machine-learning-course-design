@@ -8,7 +8,7 @@ from matplotlib.figure import Figure
 from matplotlib.ticker import MaxNLocator
 from torch import Tensor, nn
 
-from ..common.backbone import ARCHITECTURE_IMAGE_SIZES
+from ..common.backbone import ARCHITECTURE_IMAGE_SIZES, PAPER_STAGE_SIZES
 from ..common.figures import (
     BLUE, FIGURE_STYLE, GRID, RUST,
     diagram_arrow as _diagram_arrow,
@@ -105,7 +105,7 @@ def _plot_architecture(output_dir: Path, architecture: str) -> None:
 
     Args:
         output_dir (Path): 结构图输出目录。
-        architecture (str): 待绘制的网络布局，可取 valid28、spatial28、spatial32 或 paper105。
+        architecture (str): 待绘制的网络布局，由任务 1 的编码器预设指定。
 
     Raises:
         ValueError: 布局名称没有对应的结构图。
@@ -134,13 +134,15 @@ def _plot_architecture(output_dir: Path, architecture: str) -> None:
             "Flatten / FC\nSigmoid\n4,096 features",
         ]
         convolution_note = "Conv: ReLU, stride 1, zero padding (2, 1, 1, 1). Pool: 2 × 2, stride 2, floor."
-    elif architecture == "paper105":
+    elif architecture in PAPER_STAGE_SIZES:
+        size = ARCHITECTURE_IMAGE_SIZES[architecture]
+        conv_1, pool_1, conv_2, pool_2, conv_3, pool_3, conv_4 = PAPER_STAGE_SIZES[architecture]
         stages = [
-            "Image\n1 × 105 × 105",
-            "Conv 10 × 10\n64 × 96 × 96\nPool\n64 × 48 × 48",
-            "Conv 7 × 7\n128 × 42 × 42\nPool\n128 × 21 × 21",
-            "Conv 4 × 4\n128 × 18 × 18\nPool\n128 × 9 × 9",
-            "Conv 4 × 4\n256 × 6 × 6",
+            f"Image\n1 × {size} × {size}",
+            f"Conv 10 × 10\n64 × {conv_1} × {conv_1}\nPool\n64 × {pool_1} × {pool_1}",
+            f"Conv 7 × 7\n128 × {conv_2} × {conv_2}\nPool\n128 × {pool_2} × {pool_2}",
+            f"Conv 4 × 4\n128 × {conv_3} × {conv_3}\nPool\n128 × {pool_3} × {pool_3}",
+            f"Conv 4 × 4\n256 × {conv_4} × {conv_4}",
             "Flatten / FC\nSigmoid\n4,096 features",
         ]
         convolution_note = "Conv: ReLU, stride 1, no padding. Pool: 2 × 2, stride 2, floor."

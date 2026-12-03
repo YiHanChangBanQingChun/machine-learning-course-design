@@ -51,25 +51,33 @@ class KochSiameseTests(unittest.TestCase):
         self.assertEqual(logits.shape, (2,))
         self.assertTrue(torch.equal(logits, torch.zeros_like(logits)))
 
-    def test_paper105_matches_figure_four_geometry(self) -> None:
-        """逐层核对原生 105×105 模型的卷积和池化尺寸。"""
-        model = KochSiamese("paper105").eval()
-        backbone = model.backbone
-        convolution_layers = (backbone.conv1, backbone.conv2, backbone.conv3, backbone.conv4)
-        images = torch.zeros(1, 1, 105, 105)
-        features = images
-        observed = []
-        with torch.inference_mode():
-            for index, layer in enumerate(convolution_layers):
-                features = backbone.relu(layer(features))
-                observed.append(tuple(features.shape[-2:]))
-                if index < 3:
-                    features = backbone.pool(features)
-                    observed.append(tuple(features.shape[-2:]))
-            embeddings = backbone(images)
-        self.assertEqual(observed, [(96, 96), (48, 48), (42, 42), (21, 21), (18, 18), (9, 9), (6, 6)])
-        self.assertEqual(backbone.feature_layer.in_features, 256 * 6 * 6)
-        self.assertEqual(embeddings.shape, (1, 4096))
+    def test_paper_layouts_match_figure_four_geometry(self) -> None:
+        """核对相同的有效卷积和池化在 81 与 105 两种输入下得到的尺寸。"""
+        layouts = (
+            ("paper81", 81, (72, 36, 30, 15, 12, 6, 3)),
+            ("paper105", 105, (96, 48, 42, 21, 18, 9, 6)),
+        )
+        for architecture, image_size, stage_sizes in layouts:
+            with self.subTest(architecture=architecture):
+                model = KochSiamese(architecture).eval()
+                backbone = model.backbone
+                convolution_layers = (backbone.conv1, backbone.conv2, backbone.conv3, backbone.conv4)
+                images = torch.zeros(1, 1, image_size, image_size)
+                features = images
+                observed = []
+                with torch.inference_mode():
+                    for index, layer in enumerate(convolution_layers):
+                        features = backbone.relu(layer(features))
+                        observed.append(tuple(features.shape[-2:]))
+                        if index < 3:
+                            features = backbone.pool(features)
+                            observed.append(tuple(features.shape[-2:]))
+                    embeddings = backbone(images)
+                expected = [(size, size) for size in stage_sizes]
+                self.assertEqual(observed, expected)
+                output_size = stage_sizes[-1]
+                self.assertEqual(backbone.feature_layer.in_features, 256 * output_size * output_size)
+                self.assertEqual(embeddings.shape, (1, 4096))
 
     def test_course32_uses_four_by_four_feature_map(self) -> None:
         """32×32 对照保持卷积通道和特征维数，最后一个空间网格为 4×4。"""
@@ -98,8 +106,13 @@ class KochSiameseTests(unittest.TestCase):
         project_root = Path(__file__).resolve().parents[1]
         course = load_config(project_root / "configs/task1/course.toml", project_root)
         paper = load_config(project_root / "configs/task1/paper.toml", project_root)
+        paper81 = load_config(project_root / "configs/task1/paper81.toml", project_root)
         self.assertEqual(course.image_size, 28)
         self.assertEqual(paper.image_size, 105)
+        self.assertEqual(paper81.image_size, 81)
+        self.assertEqual(paper81.training.train_pairs, 150000)
+        self.assertEqual(paper81.training.affine_copies, 0)
+        self.assertEqual(paper81.training, select_paper_variant(paper, "150k").training)
         variants = {
             "30k": (30000, 0), "30k-affine": (30000, 8),
             "90k": (90000, 0), "90k-affine": (90000, 8),
@@ -109,21 +122,26 @@ class KochSiameseTests(unittest.TestCase):
             with self.subTest(name=name):
                 paper_config = select_paper_variant(paper, name)
                 course_config = select_paper_variant(course, name)
+                paper81_config = select_paper_variant(paper81, name)
                 course_run_name = "task1_course"
                 if name != "30k":
                     course_run_name = f"task1_course_{name}"
                 self.assertEqual(paper_config.run_dir, project_root / "runs" / "task1_paper" / name)
                 self.assertEqual(course_config.run_dir, project_root / "runs" / course_run_name)
+                self.assertEqual(paper81_config.run_dir, project_root / "runs" / "task1_paper81" / name)
                 self.assertEqual(paper_config.image_size, 105)
                 self.assertEqual(course_config.image_size, 28)
                 self.assertEqual(course_config.architecture, "spatial28")
-                for config in (paper_config, course_config):
+                self.assertEqual(paper81_config.image_size, 81)
+                for config in (paper_config, course_config, paper81_config):
                     self.assertEqual(config.training.train_pairs, pair_count)
                     self.assertEqual(config.training.affine_copies, affine_copies)
                     self.assertEqual(config.training.batch_size, 128)
                 if name == "30k":
                     self.assertEqual(course_config, course)
                     self.assertEqual(paper_config, paper)
+                if name == "150k":
+                    self.assertEqual(paper81_config, paper81)
 
     def test_layerwise_learning_rate_momentum_and_l2(self) -> None:
         """核对逐层学习率、动量和 L2 系数对优化器的影响。"""

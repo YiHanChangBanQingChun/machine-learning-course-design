@@ -3,7 +3,20 @@
 import torch
 from torch import nn
 
-ARCHITECTURE_IMAGE_SIZES = {"valid28": 28, "spatial28": 28, "spatial32": 32, "paper105": 105}
+ARCHITECTURE_IMAGE_SIZES = {
+    "valid28": 28,
+    "spatial28": 28,
+    "spatial32": 32,
+    "paper81": 81,
+    "paper105": 105,
+}
+
+# Koch 图 4 的四次有效卷积与前三次池化依次得到的边长。
+# 特征层及任务 1 的结构图共用这组尺寸。
+PAPER_STAGE_SIZES = {
+    "paper81": (72, 36, 30, 15, 12, 6, 3),
+    "paper105": (96, 48, 42, 21, 18, 9, 6),
+}
 
 
 class KochBackbone(nn.Module):
@@ -13,7 +26,7 @@ class KochBackbone(nn.Module):
         """创建四层卷积、三次池化和全连接特征层。
 
         Args:
-            architecture (str): 编码器布局，可取 valid28、spatial28、spatial32 或 paper105。
+            architecture (str): 编码器布局，可取 ARCHITECTURE_IMAGE_SIZES 中的名称。
             embedding_dim (int): 全连接特征的维数，任务 1 沿用默认值 4096。
 
         Raises:
@@ -38,13 +51,14 @@ class KochBackbone(nn.Module):
             image_size = ARCHITECTURE_IMAGE_SIZES[architecture]
             output_size = image_size // 8
             flattened_features = 256 * output_size * output_size
-        elif architecture == "paper105":
-            # 原文图 4 的有效卷积。三次池化后依次为 48、21、9，最后卷积后为 6。
+        elif architecture in PAPER_STAGE_SIZES:
+            # 两种输入沿用图 4 的卷积核与池化。展平前分别保留 3×3 和 6×6。
             self.conv1 = nn.Conv2d(1, 64, kernel_size=10)
             self.conv2 = nn.Conv2d(64, 128, kernel_size=7)
             self.conv3 = nn.Conv2d(128, 128, kernel_size=4)
             self.conv4 = nn.Conv2d(128, 256, kernel_size=4)
-            flattened_features = 256 * 6 * 6
+            output_size = PAPER_STAGE_SIZES[architecture][-1]
+            flattened_features = 256 * output_size * output_size
         else:
             raise ValueError(f"未知的 Koch 编码器：{architecture}")
         self.relu = nn.ReLU()

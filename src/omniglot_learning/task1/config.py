@@ -4,7 +4,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 import tomllib
 
-from ..common.backbone import ARCHITECTURE_IMAGE_SIZES
+from ..common.backbone import ARCHITECTURE_IMAGE_SIZES, PAPER_STAGE_SIZES
 from ..common.config import TrainingConfig, resolve_config_path
 from .model import OPTIMIZER_LAYERS
 
@@ -90,7 +90,7 @@ class Config:
         """根据编码器布局获取网络输入的边长。
 
         Returns:
-            int: 课程版为 28，尺寸对照为 32，论文版为 105。
+            int: 课程版为 28，尺寸对照为 32 或 81，论文版为 105。
         """
         size = ARCHITECTURE_IMAGE_SIZES[self.architecture]
         return size
@@ -171,7 +171,7 @@ def select_paper_variant(config: Config, variant: str) -> Config:
     pair_count, affine_copies = PAPER_VARIANTS[variant]
     training = replace(config.training, train_pairs=pair_count, affine_copies=affine_copies)
     run_dir = config.run_dir
-    if config.architecture == "paper105":
+    if config.architecture in PAPER_STAGE_SIZES:
         run_dir = run_dir.with_name(variant)
     elif variant != "30k":
         variant_name = f"{run_dir.name}_{variant}"
