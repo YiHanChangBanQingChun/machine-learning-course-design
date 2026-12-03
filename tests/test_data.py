@@ -49,8 +49,8 @@ class OmniglotProtocolTests(unittest.TestCase):
 
     def test_balanced_pairs_and_affine_reproducibility(self) -> None:
         """检查正负配对与字母表的均衡性，以及重复读取增强副本时的确定性。"""
-        pairs = PairDataset(self.corpus, self.train, count=120, seed=42, affine_copies=1)
-        self.assertEqual(len(pairs), 240)
+        pairs = PairDataset(self.corpus, self.train, count=120, seed=42, affine_copies=8)
+        self.assertEqual(len(pairs), 1080)
         counts = Counter()
         for pair in pairs.pair_records:
             image_1 = Path(self.corpus.relative_paths[pair.image_index_1])
@@ -65,7 +65,40 @@ class OmniglotProtocolTests(unittest.TestCase):
         same_copy = pairs[120]
         for actual, expected in zip(first_copy, same_copy, strict=True):
             self.assertTrue(torch.equal(actual, expected))
-        self.assertEqual(pairs.labels.sum().item(), 120.0)
+        self.assertEqual(pairs.labels.sum().item(), 540.0)
+        original_labels = pairs.labels[:120]
+        for copy_number in range(1, 9):
+            start = 120 * copy_number
+            copy_labels = pairs.labels[start:start + 120]
+            torch.testing.assert_close(copy_labels, original_labels)
+
+    def test_matched_pairs_balance_anchors_and_ordered_drawer_slots(self) -> None:
+        """同一个锚图和候选编号所产生的正对、负对数量相同。"""
+        for split, count in ((self.train, 600), (self.validation, 200), (self.test, 200)):
+            with self.subTest(split=split.name):
+                pairs = PairDataset(self.corpus, split, count, seed=42, matched_pairs=True)
+                repeated = PairDataset(self.corpus, split, count, seed=42, matched_pairs=True)
+                self.assertEqual(pairs.pair_records, repeated.pair_records)
+                counts = Counter()
+                positive_groups = Counter()
+                negative_groups = Counter()
+                for pair in pairs.pair_records:
+                    anchor = Path(self.corpus.relative_paths[pair.image_index_1])
+                    candidate = Path(self.corpus.relative_paths[pair.image_index_2])
+                    anchor_drawer = anchor.stem.rsplit("_", 1)[1]
+                    candidate_drawer = candidate.stem.rsplit("_", 1)[1]
+                    self.assertNotEqual(anchor_drawer, candidate_drawer)
+                    self.assertEqual(anchor.parent.parent, candidate.parent.parent)
+                    self.assertEqual(anchor.parent == candidate.parent, bool(pair.label))
+                    counts[anchor.parts[1], pair.label] += 1
+                    group_key = (pair.image_index_1, candidate_drawer)
+                    if pair.label == 1:
+                        positive_groups[group_key] += 1
+                    else:
+                        negative_groups[group_key] += 1
+                self.assertEqual(len(counts), 2 * len(split.alphabets))
+                self.assertEqual(set(counts.values()), {10})
+                self.assertEqual(positive_groups, negative_groups)
 
     def test_cross_drawer_training_replaces_only_matching_negative_drawers(self) -> None:
         """只替换同编号负对的第二张图，保持其它图像和成对标签的顺序。"""
@@ -122,6 +155,18 @@ class OmniglotProtocolTests(unittest.TestCase):
             self.assertEqual(len(episode.class_names), 20)
             self.assertEqual(episode.class_names, episode.support_class_names)
             self.assertEqual(episode.target_indices, tuple(range(20)))
+            self.assertNotEqual(episode.query_drawer, episode.support_drawer)
+
+    def test_random_validation_alphabets_do_not_force_coverage(self) -> None:
+        """验证每组独立选择字母表，同种子重复得到同一套 320 题。"""
+        episodes = build_episodes(self.validation, rounds=16, seed=44, random_alphabets=True)
+        repeated = build_episodes(self.validation, rounds=16, seed=44, random_alphabets=True)
+        self.assertEqual(episodes, repeated)
+        self.assertEqual(len(episodes), 16)
+        first_round = build_episodes(self.validation, rounds=1, seed=44, random_alphabets=True)
+        self.assertEqual(first_round, episodes[:1])
+        for episode in episodes:
+            self.assertEqual(len(set(episode.class_names)), 20)
             self.assertNotEqual(episode.query_drawer, episode.support_drawer)
 
 

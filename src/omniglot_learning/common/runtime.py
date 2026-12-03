@@ -157,7 +157,7 @@ def make_loader(
 def set_schedule(optimizer: torch.optim.SGD, settings: SGDScheduleSettings, epoch: int) -> tuple[float, float]:
     """按轮设置学习率和动量，优先采用每个参数组的配置。
 
-    论文版在学习率变化时换算 SGD 缓冲区，使动量作用于上一步参数更新量。
+    任务 1 的论文动量模式在学习率变化时换算 SGD 缓冲区，使动量作用于上一步参数更新量。
 
     Args:
         optimizer (torch.optim.SGD): 将在原地更新参数组的优化器。

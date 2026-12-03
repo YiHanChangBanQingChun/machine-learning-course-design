@@ -53,7 +53,7 @@ def distort_image(image: torch.Tensor, rng: random.Random) -> torch.Tensor:
     shear_scale = image.new_tensor([[scale_x, shear_x], [shear_y, scale_y]])
     transform = rotation @ shear_scale
     inverse_transform = torch.linalg.inv(transform)
-    # §3.2 的平移单位是 105×105 原图像素。两种网格都保留同一相对位移。
+    # 将 §3.2 的平移范围按 105×105 原图像素解释，两种网格使用同一相对位移。
     normalized_x = 2.0 * translate_x / ORIGINAL_IMAGE_SIZE
     normalized_y = 2.0 * translate_y / ORIGINAL_IMAGE_SIZE
     offset = image.new_tensor([[normalized_x], [normalized_y]])

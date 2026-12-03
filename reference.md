@@ -17,11 +17,12 @@
 - **Lake, Salakhutdinov 和 Tenenbaum（2015）。** *Human-level concept learning through probabilistic program induction*. **Science**, 350(6266), 1332–1338。用于引用 Omniglot 与人类单样本概念学习研究的背景。本文的概率程序归纳模型可作为相关工作介绍。[论文 DOI 10.1126/science.aab3050](https://doi.org/10.1126/science.aab3050) · [作者公开稿](https://www.cs.princeton.edu/~bl8144/papers/LakeEtAl2015Science.pdf)
 - **Omniglot 作者仓库。** 提供 50 个字母表、1,623 个字符、每字符 20 张图的发布数据，官方数据包按 30 个背景字母表与 20 个评估字母表组织。仓库另有作者的一次学习评测包。本项目任务 1–3 与任务 4 方式 1 按讲义划出训练、验证、测试，并用本地清单对齐官方测试的查询和候选。报告宜同时给出课程划分和测试清单的来源。[作者仓库](https://github.com/brendenlake/omniglot) · [官方评测包](https://github.com/brendenlake/omniglot/blob/master/python/one-shot-classification/all_runs.zip) · [项目固定测试清单](src/omniglot_learning/common/lake_test_episodes.json)
 - **Lake、Salakhutdinov 和 Tenenbaum（2019）。** *The Omniglot challenge: a 3-year progress report*. **Current Opinion in Behavioral Sciences**。作者回顾了后续研究如何变更类别划分和测试抽样。用于解释外部 Omniglot 成绩为何需要按协议解读，尤其要检查候选是否来自同一字母表、训练时见过哪些字符、测试使用几路几样本。[作者稿及版本信息](https://arxiv.org/abs/1902.03477)
-- **课程材料。** 写实验设置时引用课程讲义《期末大作业》第 4–8 页及项目对应的配置。任务 1–3 与任务 4 方式 1 共享 320 次验证查询和 400 次同字母表 20-way 1-shot 正式查询。任务 4 方式 2 与 ViT 使用 1,623 类的每类 12／4／4 样本划分。[项目协议核对](course-audit.md)
+- **课程材料。** 写实验设置时引用课程讲义《期末大作业》第 4–8 页及项目对应的配置。任务 1–3 与任务 4 方式 1 各用 320 次验证查询，并共享 400 次同字母表 20-way 1-shot 正式查询。任务 4 方式 2 与 ViT 使用 1,623 类的每类 12／4／4 样本划分。[项目协议核对](course-audit.md)
 
 ## 任务 1 · 孪生网络复现
 
 - **Koch、Zemel 和 Salakhutdinov（2015）。** *Siamese Neural Networks for One-shot Image Recognition*. **ICML Deep Learning Workshop**。图 4 与 §3–4 用于引用共享卷积编码器、可学习加权绝对差、sigmoid、二元交叉熵、训练配对和仿射副本。报告应说明本地 28×28 课程适配与 105×105 论文尺寸版的区别，以及实际采用的逐层参数。[作者稿](https://www.cs.toronto.edu/~zemel/documents/oneshot1.pdf)
+- **Koch（2015）学位论文。** §3.4 和附录 A.2 说明正负训练对共享锚图和书写编号。附录 A.1 给出 one-shot 出题流程。§3.4 给出成对测试规模，§5.1 说明概率阈值由验证集选择。[学位论文原文镜像](https://paperzz.com/doc/6990775/siamese-neural-networks-for-one)
 - **论文基准查表。** 表 1 是同类／异类成对分类的测试准确率，随配对数量和增强条件变化。表 2 的 **92.0%** 是作者最佳卷积孪生网络的 one-shot 分类测试准确率，表中未展开该结果对应的完整训练组合。引用时应分别标注指标，并注明为原文结果。[Koch 原文，表 1–2](https://www.cs.toronto.edu/~zemel/documents/oneshot1.pdf) · [本地基准记录](AGENTS.md#论文基准)
 
 ## 任务 2 与任务 3 · 对比损失与三元组损失

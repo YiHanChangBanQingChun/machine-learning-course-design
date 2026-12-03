@@ -66,6 +66,7 @@ class Config:
         layers (dict[str, LayerConfig]): 按层名索引的优化参数覆盖值。
         amp (bool): 是否使用 CUDA FP16 混合精度训练。
         legacy_sgd (bool): 论文布局是否沿用早期 PyTorch SGD 的梯度动量缓冲。
+        legacy_protocol (bool): 是否复跑旧归档的配对、验证抽样与优化规则。
     """
 
     data_dir: Path
@@ -78,6 +79,7 @@ class Config:
     layers: dict[str, LayerConfig] = field(default_factory=dict)
     amp: bool = False
     legacy_sgd: bool = False
+    legacy_protocol: bool = False
 
     @property
     def image_size(self) -> int:
@@ -140,6 +142,8 @@ def load_config(path: Path, project_root: Path) -> Config:
         raise ValueError("amp 需要是 true 或 false")
     if not isinstance(config.legacy_sgd, bool) or (config.legacy_sgd and config.architecture != "paper105"):
         raise ValueError("legacy_sgd 只适用于 paper105，需要是布尔值")
+    if not isinstance(config.legacy_protocol, bool):
+        raise ValueError("legacy_protocol 需要是 true 或 false")
     if config.seed < 0 or config.threads < 1:
         raise ValueError("随机种子需要为非负值，CPU 线程数需要大于 0")
     return config

@@ -1,6 +1,8 @@
 """验证孪生网络、优化器、实验组合及成对分类阈值。"""
 
+from dataclasses import replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 import torch
@@ -9,7 +11,7 @@ from omniglot_learning.common.config import TrainingConfig
 from omniglot_learning.common.runtime import set_schedule
 from omniglot_learning.task1.config import Config, LayerConfig, load_config, select_paper_variant
 from omniglot_learning.task1.evaluation import select_threshold, verification_accuracy
-from omniglot_learning.task1.experiment import build_optimizer
+from omniglot_learning.task1.experiment import Experiment, build_optimizer, checkpoint_signature
 from omniglot_learning.task1.model import KochSiamese
 
 
@@ -119,6 +121,42 @@ class KochSiameseTests(unittest.TestCase):
                 self.assertAlmostEqual(group["weight_decay"], 0.002)
             elif parameter is model.backbone.conv1.bias:
                 self.assertEqual(group["weight_decay"], 0.0)
+
+    def test_course_uses_layer_groups_and_update_velocity(self) -> None:
+        """核对课程版的权重衰减和论文动量，以及旧课程归档的优化器结构。"""
+        model = KochSiamese("spatial28")
+        settings = TrainingConfig()
+        config = Config(Path("."), Path("."), 42, "cpu", 2, settings, architecture="spatial28")
+        optimizer = build_optimizer(model, config)
+        self.assertEqual(len(optimizer.param_groups), 11)
+        for group in optimizer.param_groups:
+            self.assertTrue(group["paper_velocity"])
+            parameter = group["params"][0]
+            expected_decay = 0.0
+            if parameter.ndim > 1:
+                expected_decay = settings.weight_decay
+            self.assertEqual(group["weight_decay"], expected_decay)
+        legacy = build_optimizer(model, replace(config, legacy_protocol=True))
+        self.assertEqual(len(legacy.param_groups), 1)
+        self.assertNotIn("paper_velocity", legacy.param_groups[0])
+
+    def test_new_config_opens_matching_legacy_checkpoint(self) -> None:
+        """使用当前入口读取旧协议签名，仍拒绝错误的种子或不同的数据指纹。"""
+        with TemporaryDirectory() as directory:
+            config = Config(Path("."), Path(directory), 42, "cpu", 2, TrainingConfig())
+            experiment = Experiment(config)
+            description = {"sha256": "fixture"}
+            signature = checkpoint_signature(config, description)
+            legacy_config = replace(config, legacy_protocol=True)
+            legacy_signature = checkpoint_signature(legacy_config, description)
+            torch.save({"signature": legacy_signature}, experiment.checkpoint_path)
+            self.assertNotEqual(signature, legacy_signature)
+            self.assertEqual(experiment._read_checkpoint(signature)["signature"], legacy_signature)
+            wrong_seed = checkpoint_signature(replace(config, seed=43), description)
+            wrong_data = checkpoint_signature(config, {"sha256": "different"})
+            for mismatched in (wrong_seed, wrong_data):
+                with self.assertRaisesRegex(ValueError, "检查点不一致"):
+                    experiment._read_checkpoint(mismatched)
 
     def test_paper_momentum_carries_previous_update_after_decay(self) -> None:
         """核对跨轮衰减时的论文动量公式、断点恢复和旧优化器行为。"""

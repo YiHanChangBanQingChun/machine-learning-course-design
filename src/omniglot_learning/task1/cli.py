@@ -34,6 +34,7 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     parser.add_argument("--amp", action="store_true", help="CUDA FP16 混合精度训练，使用独立的 -amp 运行目录")
     parser.add_argument("--score-l2", type=float, help="论文版评分层的 L2 系数 λ，范围为 [0, 0.1]")
     parser.add_argument("--legacy-sgd", action="store_true", help="复跑早期论文尺寸归档所用的 SGD 动量")
+    parser.add_argument("--legacy-protocol", action="store_true", help="使用旧归档的配对、验证抽样与优化规则")
     add_execution_options(parser)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("inspect", help="检查图像划分和固定任务")
@@ -76,6 +77,9 @@ def main(argv: list[str] | None = None, *, prog: str | None = None) -> None:
     if arguments.variant is not None:
         config = select_paper_variant(config, arguments.variant)
     run_directory = config.run_dir
+    if arguments.legacy_protocol:
+        config = replace(config, legacy_protocol=True)
+        run_directory = run_directory.with_name(f"{run_directory.name}-legacy-protocol")
     if arguments.legacy_sgd:
         if config.architecture != "paper105":
             parser.error("--legacy-sgd 适用于 paper105")

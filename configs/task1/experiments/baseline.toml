@@ -5,6 +5,7 @@ seed = 42
 device = "auto"
 threads = 6
 architecture = "valid28"
+legacy_protocol = true
 
 [training]
 # 论文的三个原始样本预算为 30k、90k、150k，增强设置可用 affine_copies = 8。

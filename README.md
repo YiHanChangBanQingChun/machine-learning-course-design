@@ -63,7 +63,7 @@ omniglot task-t --help
 
 任务 1–3 和任务 4 的方式 1 沿用 Koch 等的 30／10／10 个字母表划分。讲义所说的 40 个背景字母表包括公开数据 `images_background` 的 30 个训练字母表和 `images_evaluation` 中的 10 个验证字母表。`images_evaluation` 中另有讲义列出的 10 个固定测试字母表。训练使用每字符的 01–12 号图，验证使用 13–16 号，测试的四个编号由各字母表的 Lake 轮次确定。公开 PNG 的后缀用作字母表内书写编号，跨字母表的真实书写者身份无法从编号确认。[讲义任务 1 摘录](docs/mission-2.md) · [Koch 等 §4.1–4.3](https://www.cs.toronto.edu/~zemel/documents/oneshot1.pdf#page=5)
 
-验证固定使用 320 次查询。测试沿用 Lake 的 20 组公开轮次，每组 20 次查询、20 类各一张候选，共 400 次查询。[Lake 官方评估包](https://github.com/brendenlake/omniglot/blob/master/python/one-shot-classification/all_runs.zip)
+任务 1–3 和任务 4 方式 1 各用 320 次固定验证查询。新版任务 1 的验证组独立抽取字母表，任务 2、3 和任务 4 方式 1 沿用按字母表轮流抽样的验证题。正式测试共用 Lake 的 20 组公开轮次，每组 20 次查询、20 类各一张候选，共 400 次查询。[协议核对](course-audit.md#2026-12-03--任务-1-与-koch-原流程逐项核对) · [Lake 官方评估包](https://github.com/brendenlake/omniglot/blob/master/python/one-shot-classification/all_runs.zip)
 
 ## 运行和归档
 
@@ -161,6 +161,8 @@ omniglot task4 --config configs/task4/report_closed_set.toml train
 
 日常课程实验用 `course`，复现 Koch 等（2015）的原尺寸网络用 `paper`。需要复核旧 `spatial` 权重时，使用对应 TOML。更早的 28×28 初版 `valid28` 可通过 [baseline.toml](configs/task1/experiments/baseline.toml) 查阅。[课程配置](configs/task1/course.toml) · [论文配置](configs/task1/paper.toml) · [历史 spatial 配置](configs/task1/experiments/spatial.toml)
 
+`course` 和 `paper` 新运行按 Koch 附录构造共享锚图的正负对，并对每组 one-shot 验证独立抽取字母表。两种预设都使用逐层 SGD 参数组与参数更新量动量。逐层参数、验证题单和书写编号使用本地重建设置。[任务 1 核对](course-audit.md#2026-12-03--任务-1-与-koch-原流程逐项核对)
+
 ### 检查、训练、评估和出图
 
 对同一次实验续训、评估或出图时，沿用训练时的配置及选项。
@@ -200,6 +202,8 @@ omniglot task1 --profile paper --variant 90k --amp --run-dir runs/task1_paper/90
 
 续训从 `checkpoint.pt` 中最近的完整轮次恢复。若中断时还没有检查点，普通 `train` 会创建新运行。跨机器复制时，保留运行目录与相同的 Omniglot 数据。遇到检查点签名不匹配时，核对原始 TOML、`--variant`、`--amp`、`--score-l2` 和数据指纹。
 
+打开旧检查点时，程序按其签名读取原协议。若要从头重跑旧规则，可传 `--legacy-protocol`，新目录前缀会追加 `-legacy-protocol`。自定义 TOML 可以在顶层设置 `legacy_protocol = true`。
+
 历史 `spatial` 运行若已归档到 `runs/task1_spatial/`，按原配置复核。其他归档位置可通过 `--run-dir` 指定。
 
 ```text
@@ -215,6 +219,8 @@ omniglot task1 --config configs/task1/experiments/spatial.toml --run-dir runs/ta
 | 30k | `30k`／30,000 | `30k-affine`／270,000 |
 | 90k | `90k`／90,000 | `90k-affine`／810,000 |
 | 150k | `150k`／150,000 | `150k-affine`／1,350,000 |
+
+28×28 的 30k 仿射组可用 `omniglot task1 --profile course --variant 30k-affine inspect` 核对 270,000 对，再以相同选项运行 `train`、`evaluate` 和 `figures`。
 
 Win11 日常实验可从 30k 或 90k AMP 开始。下面两条分别启动评分层 L2 对照和有限预算的仿射对照。
 

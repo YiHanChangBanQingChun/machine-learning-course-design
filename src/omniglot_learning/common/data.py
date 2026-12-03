@@ -343,13 +343,14 @@ def _test_episodes(split: Split) -> list[Episode]:
     return episodes
 
 
-def build_episodes(split: Split, rounds: int, seed: int) -> list[Episode]:
+def build_episodes(split: Split, rounds: int, seed: int, *, random_alphabets: bool = False) -> list[Episode]:
     """构造同字母表内的 20-way 1-shot 验证或测试任务。
 
     Args:
         split (Split): 验证或测试划分。
         rounds (int): 评测组数，每组包含 20 次查询。测试固定为 20 组。
         seed (int): 验证任务的抽样种子。测试直接使用 Lake 清单。
+        random_alphabets (bool): 验证时每组独立均匀抽取字母表。默认按乱序字母表轮流取样。
 
     Returns:
         list[Episode]: 包含查询、候选及正确位置的评测组列表。
@@ -365,14 +366,21 @@ def build_episodes(split: Split, rounds: int, seed: int) -> list[Episode]:
 
     if split.name != "validation":
         raise ValueError("20-way 轮次只用于验证和测试划分")
-    if rounds < len(split.alphabets):
+    if rounds < 1:
+        raise ValueError("至少需要一组验证任务")
+    if not random_alphabets and rounds < len(split.alphabets):
         raise ValueError("验证轮次应覆盖每个验证字母表")
     rng = random.Random(seed)
     alphabet_names = sorted(split.alphabets)
-    rng.shuffle(alphabet_names)
+    if not random_alphabets:
+        rng.shuffle(alphabet_names)
     episodes = []
     for index in range(rounds):
-        alphabet = alphabet_names[index % len(alphabet_names)]
+        # Koch 学位论文附录 A.1 从可用字母表中独立抽取每组的字母表。
+        if random_alphabets:
+            alphabet = rng.choice(alphabet_names)
+        else:
+            alphabet = alphabet_names[index % len(alphabet_names)]
         characters = split.alphabets[alphabet]
         if len(characters) < WAYS:
             raise ValueError(f"验证字母表不足 {WAYS} 个字符：{alphabet}")

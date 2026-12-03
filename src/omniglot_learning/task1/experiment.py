@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import json
 from pathlib import Path
 from time import perf_counter
@@ -27,6 +27,9 @@ from .config import Config
 from .evaluation import episode_probabilities, evaluate_episodes, score_pairs, select_threshold, verification_accuracy
 from .model import KochSiamese, OPTIMIZER_LAYERS
 
+LEGACY_PROTOCOL_VERSION = 1
+KOCH_PROTOCOL_VERSION = 2
+
 
 def build_optimizer(model: KochSiamese, config: Config) -> torch.optim.SGD:
     """创建 SGD 优化器，根据配置使用统一或逐层参数组。
@@ -36,15 +39,15 @@ def build_optimizer(model: KochSiamese, config: Config) -> torch.optim.SGD:
         config (Config): 提供全局优化参数及逐层覆盖值的实验配置。
 
     Returns:
-        torch.optim.SGD: 已绑定模型参数的优化器。论文版或显式逐层配置下，
-            权重按层设置衰减，偏置跳过衰减。
+        torch.optim.SGD: 已绑定模型参数的优化器。默认权重按层设置衰减，偏置跳过衰减。
     """
     settings = config.training
     parameters = model.parameters()
     paper_layout = config.architecture == "paper105"
-    # 历史 SGD 对照只切换动量递推，保留论文布局的逐层参数组及偏置规则。
-    paper_velocity = paper_layout and not config.legacy_sgd
-    if config.layers or paper_layout:
+    # 新协议在两种分辨率下均采用论文的参数更新量递推。旧协议保留原先的布局差异。
+    use_layer_groups = bool(config.layers) or paper_layout or not config.legacy_protocol
+    paper_velocity = (paper_layout or not config.legacy_protocol) and not config.legacy_sgd
+    if use_layer_groups:
         groups = []
         for name in OPTIMIZER_LAYERS:
             if name == "similarity_layer":
@@ -139,8 +142,11 @@ def checkpoint_signature(config: Config, data_description: dict) -> dict:
     Returns:
         dict: 包含数据指纹与关键设置的检查点签名，不含运行目录。
     """
+    protocol_version = KOCH_PROTOCOL_VERSION
+    if config.legacy_protocol:
+        protocol_version = LEGACY_PROTOCOL_VERSION
     signature = {
-        "protocol_version": 1,
+        "protocol_version": protocol_version,
         "seed": config.seed,
         "training": asdict(config.training),
         "data_sha256": data_description["sha256"],
@@ -153,6 +159,8 @@ def checkpoint_signature(config: Config, data_description: dict) -> dict:
         signature["affine_geometry"] = "native_105_translation"
     if config.amp:
         signature["training_precision"] = "cuda_amp_fp16"
+    if protocol_version == KOCH_PROTOCOL_VERSION and config.legacy_sgd:
+        signature["legacy_sgd"] = True
     return signature
 
 
@@ -186,15 +194,18 @@ class Experiment:
         result["architecture"] = config.architecture
         result["amp"] = config.amp
         result["train_pairs"] = config.training.train_pairs
+        result["validation_pairs"] = config.training.validation_pairs
+        result["test_pairs"] = config.training.test_pairs
         result["affine_copies"] = config.training.affine_copies
         result["effective_train_pairs"] = config.training.train_pairs * (1 + config.training.affine_copies)
+        result["legacy_protocol"] = config.legacy_protocol
         result["run_dir"] = str(config.run_dir)
         score_l2 = config.training.weight_decay / 2
         score_layer = config.layers.get("similarity_layer")
         if score_layer is not None and score_layer.l2_penalty is not None:
             score_l2 = score_layer.l2_penalty
         result["score_l2_penalty"] = score_l2
-        validation_episodes = build_episodes(validation, 16, config.seed + 2)
+        validation_episodes = build_episodes(validation, 16, config.seed + 2, random_alphabets=not config.legacy_protocol)
         test_episodes = build_episodes(test, 20, config.seed)
         result["validation_trials"] = sum(len(episode.query_indices) for episode in validation_episodes)
         result["test_trials"] = sum(len(episode.query_indices) for episode in test_episodes)
@@ -216,9 +227,16 @@ class Experiment:
         if not self.checkpoint_path.is_file():
             raise FileNotFoundError(f"找不到检查点，请先训练：{self.checkpoint_path}")
         state = torch.load(self.checkpoint_path, map_location="cpu", weights_only=True)
-        if state["signature"] != signature:
-            raise ValueError("本次配置或数据与检查点不一致，请选择对应配置或使用新的运行目录")
-        return state
+        if state["signature"] == signature:
+            return state
+        # 允许常用入口打开旧归档，其余配置和数据指纹仍须逐项匹配。
+        if signature["protocol_version"] == KOCH_PROTOCOL_VERSION:
+            legacy_signature = signature.copy()
+            legacy_signature["protocol_version"] = LEGACY_PROTOCOL_VERSION
+            legacy_signature.pop("legacy_sgd", None)
+            if state["signature"] == legacy_signature:
+                return state
+        raise ValueError("本次配置或数据与检查点不一致，请选择对应配置或使用新的运行目录")
 
     def train(self, resume: bool = False) -> None:
         """训练孪生验证网络，并根据固定的 320 次验证查询选择最佳权重。
@@ -251,12 +269,15 @@ class Experiment:
         corpus, train, validation, test = load_data(config.data_dir, config.image_size)
         description = describe_data(corpus, (train, validation, test))
         signature = checkpoint_signature(config, description)
+        if resume:
+            state = self._read_checkpoint(signature)
+            if state["signature"]["protocol_version"] == LEGACY_PROTOCOL_VERSION:
+                config = replace(config, legacy_protocol=True)
         torch.manual_seed(config.seed)
         model = KochSiamese(config.architecture).to(self.device)
 
         optimizer = build_optimizer(model, config)
         if resume:
-            state = self._read_checkpoint(signature)
             if config.legacy_sgd:
                 saved_groups = state["optimizer"]["param_groups"]
                 if any(group.get("paper_velocity") for group in saved_groups):
@@ -296,9 +317,14 @@ class Experiment:
             return
 
         # 训练轮次之间只改变访问顺序。两种验证数据在训练开始时固定。
-        train_pairs = PairDataset(corpus, train, settings.train_pairs, config.seed, settings.affine_copies)
-        validation_pairs = PairDataset(corpus, validation, settings.validation_pairs, config.seed + 1)
-        validation_episodes = build_episodes(validation, 16, config.seed + 2)
+        use_koch_protocol = not config.legacy_protocol
+        train_pairs = PairDataset(
+            corpus, train, settings.train_pairs, config.seed, settings.affine_copies, matched_pairs=use_koch_protocol,
+        )
+        validation_pairs = PairDataset(
+            corpus, validation, settings.validation_pairs, config.seed + 1, matched_pairs=use_koch_protocol,
+        )
+        validation_episodes = build_episodes(validation, 16, config.seed + 2, random_alphabets=use_koch_protocol)
         print(
             f"device={self.device} train_pairs={len(train_pairs)} "
             f"validation_pairs={len(validation_pairs)} precision={training_precision}",
@@ -396,7 +422,8 @@ class Experiment:
             raise RuntimeError("训练尚未结束，请恢复训练并达到预算或触发早停后再测试")
         model = KochSiamese(config.architecture).to(self.device)
         model.load_state_dict(state["best_model"])
-        test_pairs = PairDataset(corpus, test, settings.test_pairs, config.seed + 3)
+        use_koch_protocol = state["signature"]["protocol_version"] == KOCH_PROTOCOL_VERSION
+        test_pairs = PairDataset(corpus, test, settings.test_pairs, config.seed + 3, matched_pairs=use_koch_protocol)
         verification_loss, probabilities, labels = score_pairs(
             model, test_pairs, settings.batch_size, self.device,
         )
