@@ -29,6 +29,11 @@ function Resolve-Python {
         }
         return (Get-Command -Name $Requested -CommandType Application).Source
     }
+    # 这台 Win11 的终端默认激活 Conda base。优先使用已验证的 CUDA 环境。
+    $win11Python = 'D:\anaconda_env\omniglot-py311\python.exe'
+    if (Test-Path -LiteralPath $win11Python -PathType Leaf) {
+        return $win11Python
+    }
     if ($env:VIRTUAL_ENV) {
         $candidate = Join-Path $env:VIRTUAL_ENV 'Scripts/python.exe'
         if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
@@ -36,10 +41,6 @@ function Resolve-Python {
     if ($env:CONDA_PREFIX) {
         $candidate = Join-Path $env:CONDA_PREFIX 'python.exe'
         if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
-    }
-    $win11Python = 'D:\anaconda_env\omniglot-py311\python.exe'
-    if (Test-Path -LiteralPath $win11Python -PathType Leaf) {
-        return $win11Python
     }
     $command = Get-Command python, python3 -CommandType Application -ErrorAction SilentlyContinue |
         Select-Object -First 1
@@ -237,8 +238,28 @@ try {
             $env:PATH = $directory + [IO.Path]::PathSeparator + $env:PATH
         }
     }
-    & $pythonExe -c 'import torch; print(torch.cuda.get_device_name(0)) if torch.cuda.is_available() else exit(1)'
-    if ($LASTEXITCODE -ne 0) { throw "当前 Python 无法使用 CUDA。使用 -Python 指定 CUDA 环境的解释器。" }
+    Write-Host "Python $pythonExe"
+    $cudaCheck = @'
+import sys
+from importlib.util import find_spec
+
+if find_spec('torch') is None:
+    sys.exit(2)
+
+import torch
+
+if not torch.cuda.is_available():
+    sys.exit(3)
+
+print(torch.cuda.get_device_name(0))
+'@
+    & $pythonExe -c $cudaCheck
+    switch ($LASTEXITCODE) {
+        0 {}
+        2 { throw "所选 Python $pythonExe 未安装 PyTorch。使用 -Python 指定已安装 CUDA PyTorch 的环境。" }
+        3 { throw "所选 Python $pythonExe 的 PyTorch 无法使用 CUDA。使用 -Python 指定可用的 CUDA 环境。" }
+        default { throw "所选 Python $pythonExe 的 CUDA 检查失败。请查看上方错误。" }
+    }
 
     Write-Host "批次目录 $seedDirectory"
     foreach ($experiment in $experiments) {

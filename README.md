@@ -247,7 +247,7 @@ omniglot task1 --profile course32 --variant 150k --device cuda --amp figures
 .\script\run_task1_win11.ps1
 ```
 
-先跑指定组合时，可用 `-Case course32-150k,course32-90k-affine`。脚本识别已激活的 Python 环境及这台 Win11 上的 `D:\anaconda_env\omniglot-py311\python.exe`。其他安装位置可通过 `-Python` 或 `OMNIGLOT_PYTHON` 指定。
+先跑指定组合时，可用 `-Case course32-150k,course32-90k-affine`。脚本优先使用 `-Python` 或 `OMNIGLOT_PYTHON` 指定的解释器，其次使用这台 Win11 上的 `D:\anaconda_env\omniglot-py311\python.exe`，随后才查找已激活的环境和 `PATH`。因此在 Conda `(base)` 终端中也可直接运行，启动时会打印选中的解释器路径。
 
 默认结果放在 `runs/reproduction/task1-win11/seed-42/`。每组有单独的参数记录、阶段日志和带时间戳的运行目录。终端中断或命令失败后，重新执行同一命令会从本组检查点续训，补做缺少的阶段，并跳过已完成的阶段。用 `-Seed` 另跑种子，或用 `-BatchDirectory` 建立一批全新的归档。
 
