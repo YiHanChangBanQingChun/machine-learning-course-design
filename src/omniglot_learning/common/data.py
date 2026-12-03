@@ -28,9 +28,8 @@ TEST_ALPHABETS = (
 TRAIN_DRAWERS = tuple(range(1, 13))
 VALIDATION_DRAWERS = tuple(range(13, 17))
 IMAGE_SIZE = 28
-LARGER_IMAGE_SIZE = 32
 ORIGINAL_IMAGE_SIZE = 105
-SUPPORTED_IMAGE_SIZES = (IMAGE_SIZE, LARGER_IMAGE_SIZE, ORIGINAL_IMAGE_SIZE)
+SUPPORTED_IMAGE_SIZES = (IMAGE_SIZE, 32, ORIGINAL_IMAGE_SIZE)
 WAYS = 20
 DRAWER_SLOTS = set(range(1, 21))
 
@@ -249,12 +248,12 @@ def load_data(root: Path, image_size: int = IMAGE_SIZE) -> tuple[Corpus, Split, 
             test_alphabets[alphabet] = path
         else:
             validation_alphabets[alphabet] = path
-    train_drawers = dict.fromkeys(train_alphabets, TRAIN_DRAWERS)
-    validation_drawers = dict.fromkeys(validation_alphabets, VALIDATION_DRAWERS)
     # 每个字母表先选择整组书写编号，该表内的所有字符沿用同一组。
     # 公共后缀用于表内配对，无法据此重建跨表的参与者身份。
+    train_drawers = dict.fromkeys(train_alphabets, TRAIN_DRAWERS)
+    validation_drawers = dict.fromkeys(validation_alphabets, VALIDATION_DRAWERS)
 
-    # 文件名后缀是字母表内书写编号。测试使用作者固定轮次里的四个编号。
+    # 测试使用 Lake 每个字母表两轮固定任务里的四个书写编号。
     test_drawer_sets = {}
     for alphabet in TEST_ALPHABETS:
         test_drawer_sets[alphabet] = set()

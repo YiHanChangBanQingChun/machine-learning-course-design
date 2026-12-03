@@ -44,7 +44,12 @@ class BatchedTrainingPairs:
     """缓存图像库、配对索引与仿射矩阵，每批只执行一次栅格变换。"""
 
     def __init__(self, pairs: PairDataset, device: torch.device) -> None:
-        """把训练所需的图像和索引放到选定设备，并准备固定仿射矩阵。"""
+        """把训练所需的图像和索引放到选定设备，并准备固定仿射矩阵。
+
+        Args:
+            pairs (PairDataset): 提供基础配对、训练图像和增强种子的固定训练池。
+            device (torch.device): 进行仿射和模型运算的设备。
+        """
         self.device = device
         self.images = pairs.corpus.images.to(device)
         pair_indices = []
@@ -53,21 +58,33 @@ class BatchedTrainingPairs:
         self.pair_indices = torch.tensor(pair_indices, dtype=torch.int64, device=device)
         self.labels = pairs.labels.to(device)
         self.base_count = len(pairs.pair_records)
-        self.matrices = None
+        self.matrices: torch.Tensor | None = None
         if pairs.affine_copies:
             self.matrices = _prepare_affine_matrices(pairs, device)
 
     def batches(self, settings: BatchSettings, seed: int) -> Iterator[tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
-        """以与逐对 DataLoader 相同的种子和顺序，返回图像对及同类标签。"""
+        """以与逐对 DataLoader 相同的种子和顺序，返回图像对及同类标签。
+
+        Args:
+            settings (BatchSettings): 加载批大小和取索引的进程数。
+            seed (int): 当前训练轮的乱序种子。
+
+        Yields:
+            tuple[torch.Tensor, torch.Tensor, torch.Tensor]: 两组形状为 (B, 1, H, W) 的图像
+                及形状为 (B,) 的同类标签。
+        """
         pair_indices = range(len(self.labels))
         loader = make_loader(pair_indices, settings, seed, shuffle=True)
         for batch_indices in loader:
             batch_indices = batch_indices.to(self.device)
             base_indices = batch_indices % self.base_count
-            image_indices = self.pair_indices[base_indices].transpose(0, 1).reshape(-1)
+            # 先放完第一分支的图像，再放第二分支，矩阵也按同一顺序排列。
+            branch_indices = self.pair_indices[base_indices].transpose(0, 1)
+            image_indices = branch_indices.reshape(-1)
             images = self.images[image_indices]
             if self.matrices is not None:
-                matrices = self.matrices[batch_indices].transpose(0, 1).reshape(-1, 2, 3)
+                branch_matrices = self.matrices[batch_indices].transpose(0, 1)
+                matrices = branch_matrices.reshape(-1, 2, 3)
                 distorted = warp_images(images, matrices)
                 # 直接取原始图，避免恒等网格插值造成舍入差。两组掩码分别对应孪生分支。
                 augmented = batch_indices >= self.base_count

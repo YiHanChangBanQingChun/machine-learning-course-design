@@ -40,7 +40,9 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     parser.add_argument("--legacy-sgd", action="store_true", help="复跑早期论文尺寸归档所用的 SGD 动量")
     parser.add_argument("--legacy-protocol", action="store_true", help="使用旧归档的配对、验证抽样与优化规则")
     parser.add_argument("--batched-pairs", action="store_true", help="在训练设备上批量构造图像对与仿射副本")
-    parser.add_argument("--independent-train-pairs", action="store_true", help="仅将训练正负对切换为独立抽样，用于受控对照")
+    parser.add_argument(
+        "--independent-train-pairs", action="store_true", help="仅将训练正负对切换为独立抽样，用于受控对照",
+    )
     add_execution_options(parser)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("inspect", help="检查图像划分和固定任务")

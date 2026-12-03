@@ -215,7 +215,7 @@ omniglot task1 --config configs/task1/experiments/spatial.toml --run-dir runs/ta
 
 ### 改训练规模、增强或评分层 L2
 
-`course` 和 `paper` 都支持以下六个 `--variant`。省略时默认 `30k`。仿射组合为每个基础图像对增加八份副本。
+`course`、`course32` 和 `paper` 都支持以下六个 `--variant`。省略时默认 `30k`。仿射组合为每个基础图像对增加八份副本。
 
 | 基础对数 | 无增强的选项／每轮对数 | 有增强的选项／每轮对数 |
 | ---: | --- | --- |
@@ -227,7 +227,18 @@ omniglot task1 --config configs/task1/experiments/spatial.toml --run-dir runs/ta
 
 Windows CUDA 可使用 `--batched-pairs`。该选项把固定配对索引和预计算的仿射矩阵放在训练设备上，采用同一批次顺序与随机种子；图像按批插值，网络在 CUDA 训练时采用 channels-last 格式。预设 `course32` 默认启用此路径。一次性矩阵准备时间在 `environment.json` 中记录，逐轮时间与显存峰值在 `history.csv` 中记录。
 
-Win11 日常实验可从 30k 或 90k AMP 开始。下面两条分别启动评分层 L2 对照和有限预算的仿射对照。
+RTX 2050 4 GB 上可用 32×32、150k 无仿射做尺寸与基础配对预算对照。用具备 CUDA PyTorch 的 Python，在仓库根目录执行以下命令。[实测轮时与显存](course-audit.md#win11-rtx-2050-的批量加载和尺寸对照)
+
+```powershell
+omniglot task1 --profile course32 --variant 150k --device cuda --amp inspect
+omniglot task1 --profile course32 --variant 150k --device cuda --amp train
+omniglot task1 --profile course32 --variant 150k --device cuda --amp evaluate
+omniglot task1 --profile course32 --variant 150k --device cuda --amp figures
+```
+
+课程要求的 28×28 使用 `--profile course --batched-pairs`。30k 和 90k 各加八份仿射分别用 `--variant 30k-affine` 和 `--variant 90k-affine`。在该 RTX 2050 上，32×32 的两组仿射训练分别实测 71.6 和 223.4 秒／轮，含验证。按固定验证结果选取配置后，再运行正式测试。
+
+下面两条 105×105 论文尺寸命令分别启动评分层 L2 对照和有限预算的仿射对照。
 
 ```powershell
 omniglot task1 --profile paper --variant 30k --amp --score-l2 5e-4 train

@@ -64,8 +64,10 @@ def inverse_affine_matrices(components: torch.Tensor) -> torch.Tensor:
         torch.Tensor: 形状为 (N, 2, 3) 的归一化逆变换矩阵。
     """
     cosine, sine, scale_x, scale_y, shear_x, shear_y, translate_x, translate_y = components.unbind(dim=1)
-    rotation = torch.stack((cosine, -sine, sine, cosine), dim=1).reshape(-1, 2, 2)
-    shear_scale = torch.stack((scale_x, shear_x, shear_y, scale_y), dim=1).reshape(-1, 2, 2)
+    rotation_entries = torch.stack((cosine, -sine, sine, cosine), dim=1)
+    shear_scale_entries = torch.stack((scale_x, shear_x, shear_y, scale_y), dim=1)
+    rotation = rotation_entries.reshape(-1, 2, 2)
+    shear_scale = shear_scale_entries.reshape(-1, 2, 2)
     transform = rotation @ shear_scale
     inverse_transform = torch.linalg.inv(transform)
     offset = torch.stack((translate_x, translate_y), dim=1).unsqueeze(2)
