@@ -17,7 +17,11 @@ from ..common.runtime import select_device
 from .config import PAPER_VARIANTS, LayerConfig, load_config, select_paper_variant
 from .experiment import Experiment
 
-PROFILE_CONFIGS = {"course": "configs/task1/course.toml", "paper": "configs/task1/paper.toml"}
+PROFILE_CONFIGS = {
+    "course": "configs/task1/course.toml",
+    "course32": "configs/task1/course32.toml",
+    "paper": "configs/task1/paper.toml",
+}
 
 
 def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
@@ -28,13 +32,15 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     """
     parser = argparse.ArgumentParser(prog=prog, description="Koch 2015 Omniglot 单样本学习复现")
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--profile", choices=PROFILE_CONFIGS, help="课程 28×28 或论文 105×105，默认 course")
+    source.add_argument("--profile", choices=PROFILE_CONFIGS, help="课程 28×28、尺寸对照 32×32 或论文 105×105")
     source.add_argument("--config", type=Path, help="自定义 TOML 或以前的实验配置")
     parser.add_argument("--variant", choices=PAPER_VARIANTS, help="为课程版或论文版选择论文表 1 的配对与增强组合")
     parser.add_argument("--amp", action="store_true", help="CUDA FP16 混合精度训练，使用独立的 -amp 运行目录")
     parser.add_argument("--score-l2", type=float, help="论文版评分层的 L2 系数 λ，范围为 [0, 0.1]")
     parser.add_argument("--legacy-sgd", action="store_true", help="复跑早期论文尺寸归档所用的 SGD 动量")
     parser.add_argument("--legacy-protocol", action="store_true", help="使用旧归档的配对、验证抽样与优化规则")
+    parser.add_argument("--batched-pairs", action="store_true", help="在训练设备上批量构造图像对与仿射副本")
+    parser.add_argument("--independent-train-pairs", action="store_true", help="仅将训练正负对切换为独立抽样，用于受控对照")
     add_execution_options(parser)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("inspect", help="检查图像划分和固定任务")
@@ -80,6 +86,16 @@ def main(argv: list[str] | None = None, *, prog: str | None = None) -> None:
     if arguments.legacy_protocol:
         config = replace(config, legacy_protocol=True)
         run_directory = run_directory.with_name(f"{run_directory.name}-legacy-protocol")
+    if arguments.batched_pairs:
+        config = replace(config, batched_pairs=True)
+    if config.batched_pairs:
+        run_directory = run_directory.with_name(f"{run_directory.name}-batched-pairs")
+    if arguments.independent_train_pairs:
+        config = replace(config, independent_train_pairs=True)
+    if config.independent_train_pairs:
+        if config.legacy_protocol:
+            parser.error("旧协议已经使用独立训练配对。受控对照使用 --independent-train-pairs")
+        run_directory = run_directory.with_name(f"{run_directory.name}-independent-pairs")
     if arguments.legacy_sgd:
         if config.architecture != "paper105":
             parser.error("--legacy-sgd 适用于 paper105")

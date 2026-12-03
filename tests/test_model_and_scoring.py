@@ -71,6 +71,28 @@ class KochSiameseTests(unittest.TestCase):
         self.assertEqual(backbone.feature_layer.in_features, 256 * 6 * 6)
         self.assertEqual(embeddings.shape, (1, 4096))
 
+    def test_course32_uses_four_by_four_feature_map(self) -> None:
+        """32×32 对照保持卷积通道和特征维数，最后一个空间网格为 4×4。"""
+        project_root = Path(__file__).resolve().parents[1]
+        config = load_config(Path("configs/task1/course32.toml"), project_root)
+        self.assertEqual(config.image_size, 32)
+        self.assertTrue(config.batched_pairs)
+        model = KochSiamese(config.architecture).eval()
+        images = torch.zeros(1, 1, 32, 32)
+        with torch.inference_mode():
+            embeddings = model.backbone(images)
+        self.assertEqual(model.backbone.feature_layer.in_features, 256 * 4 * 4)
+        self.assertEqual(embeddings.shape, (1, 4096))
+
+    def test_training_ablation_changes_only_pair_sampling_signature(self) -> None:
+        """独立训练抽样保留新协议及其验证、测试设置，检查点记录这一变化。"""
+        config = Config(Path("."), Path("."), 42, "cpu", 2, TrainingConfig(), architecture="spatial28")
+        description = {"sha256": "fixture"}
+        expected = checkpoint_signature(config, description)
+        expected["independent_train_pairs"] = True
+        independent_config = replace(config, independent_train_pairs=True)
+        self.assertEqual(checkpoint_signature(independent_config, description), expected)
+
     def test_variants_preserve_input_sizes_and_have_independent_paths(self) -> None:
         """核对六种组合的配对预算、输入边长和运行目录。"""
         project_root = Path(__file__).resolve().parents[1]

@@ -15,7 +15,7 @@ class KochSiamese(nn.Module):
         """构建共享编码器和无偏置的线性相似度层，并按论文初始化参数。
 
         Args:
-            architecture (str): 共享编码器布局，可取 valid28、spatial28 或 paper105。
+            architecture (str): 共享编码器布局，可取 valid28、spatial28、spatial32 或 paper105。
 
         Raises:
             ValueError: 所选编码器布局未定义。

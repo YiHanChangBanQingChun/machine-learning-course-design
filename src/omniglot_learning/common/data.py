@@ -28,7 +28,9 @@ TEST_ALPHABETS = (
 TRAIN_DRAWERS = tuple(range(1, 13))
 VALIDATION_DRAWERS = tuple(range(13, 17))
 IMAGE_SIZE = 28
+LARGER_IMAGE_SIZE = 32
 ORIGINAL_IMAGE_SIZE = 105
+SUPPORTED_IMAGE_SIZES = (IMAGE_SIZE, LARGER_IMAGE_SIZE, ORIGINAL_IMAGE_SIZE)
 WAYS = 20
 DRAWER_SLOTS = set(range(1, 21))
 
@@ -140,7 +142,7 @@ def read_image(path: Path, image_size: int) -> np.ndarray:
 
     Args:
         path (Path): 待读取的 105×105 Omniglot 图像路径。
-        image_size (int): 输出边长，取 28 或 105。28 使用双线性缩放。
+        image_size (int): 输出边长，取 28、32 或 105。缩图使用双线性插值。
 
     Returns:
         np.ndarray: 形状为 (H, W) 的 float32 数组，黑底亮笔画，像素范围为 [0, 1]。
@@ -149,8 +151,8 @@ def read_image(path: Path, image_size: int) -> np.ndarray:
         FileNotFoundError: 图像文件不存在。
         ValueError: 输出分辨率无效，或原始图像尺寸与 105×105 不符。
     """
-    if image_size not in (IMAGE_SIZE, ORIGINAL_IMAGE_SIZE):
-        raise ValueError(f"仅支持 {IMAGE_SIZE}×{IMAGE_SIZE} 或 {ORIGINAL_IMAGE_SIZE}×{ORIGINAL_IMAGE_SIZE}")
+    if image_size not in SUPPORTED_IMAGE_SIZES:
+        raise ValueError(f"图像边长须为 {SUPPORTED_IMAGE_SIZES} 之一")
     with Image.open(path) as image:
         if image.size != (ORIGINAL_IMAGE_SIZE, ORIGINAL_IMAGE_SIZE):
             raise ValueError(f"预期 105×105 的原始 PNG：{path}")
@@ -218,7 +220,7 @@ def load_data(root: Path, image_size: int = IMAGE_SIZE) -> tuple[Corpus, Split, 
 
     Args:
         root (Path): 包含 omniglot-py 的数据目录，或 omniglot-py 目录本身。
-        image_size (int): 课程版使用 28，论文版使用原生边长 105。
+        image_size (int): 课程版为 28，任务 1 的尺寸对照为 32，论文版为 105。
 
     Returns:
         tuple[Corpus, Split, Split, Split]: 图像库及依次排列的训练、验证和测试划分。
@@ -227,8 +229,8 @@ def load_data(root: Path, image_size: int = IMAGE_SIZE) -> tuple[Corpus, Split, 
         FileNotFoundError: 数据目录、原始图像或评测清单缺失。
         ValueError: 输入尺寸不受支持，或者原始数据及评测记录不符合划分约定。
     """
-    if image_size not in (IMAGE_SIZE, ORIGINAL_IMAGE_SIZE):
-        raise ValueError(f"仅支持 {IMAGE_SIZE}×{IMAGE_SIZE} 或 {ORIGINAL_IMAGE_SIZE}×{ORIGINAL_IMAGE_SIZE}")
+    if image_size not in SUPPORTED_IMAGE_SIZES:
+        raise ValueError(f"图像边长须为 {SUPPORTED_IMAGE_SIZES} 之一")
     data_directory = Path(root)
     if data_directory.name != "omniglot-py":
         data_directory = data_directory / "omniglot-py"
@@ -249,6 +251,8 @@ def load_data(root: Path, image_size: int = IMAGE_SIZE) -> tuple[Corpus, Split, 
             validation_alphabets[alphabet] = path
     train_drawers = dict.fromkeys(train_alphabets, TRAIN_DRAWERS)
     validation_drawers = dict.fromkeys(validation_alphabets, VALIDATION_DRAWERS)
+    # 每个字母表先选择整组书写编号，该表内的所有字符沿用同一组。
+    # 公共后缀用于表内配对，无法据此重建跨表的参与者身份。
 
     # 文件名后缀是字母表内书写编号。测试使用作者固定轮次里的四个编号。
     test_drawer_sets = {}

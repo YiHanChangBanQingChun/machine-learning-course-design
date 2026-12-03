@@ -67,6 +67,8 @@ class Config:
         amp (bool): 是否使用 CUDA FP16 混合精度训练。
         legacy_sgd (bool): 论文布局是否沿用早期 PyTorch SGD 的梯度动量缓冲。
         legacy_protocol (bool): 是否复跑旧归档的配对、验证抽样与优化规则。
+        batched_pairs (bool): 是否在训练设备上按批读取配对并执行仿射。
+        independent_train_pairs (bool): 是否单独将训练配对切换为旧式独立正负抽样。
     """
 
     data_dir: Path
@@ -80,13 +82,15 @@ class Config:
     amp: bool = False
     legacy_sgd: bool = False
     legacy_protocol: bool = False
+    batched_pairs: bool = False
+    independent_train_pairs: bool = False
 
     @property
     def image_size(self) -> int:
         """根据编码器布局获取网络输入的边长。
 
         Returns:
-            int: 课程版为 28，论文版为 105。
+            int: 课程版为 28，尺寸对照为 32，论文版为 105。
         """
         size = ARCHITECTURE_IMAGE_SIZES[self.architecture]
         return size
@@ -144,6 +148,8 @@ def load_config(path: Path, project_root: Path) -> Config:
         raise ValueError("legacy_sgd 只适用于 paper105，需要是布尔值")
     if not isinstance(config.legacy_protocol, bool):
         raise ValueError("legacy_protocol 需要是 true 或 false")
+    if not isinstance(config.batched_pairs, bool) or not isinstance(config.independent_train_pairs, bool):
+        raise ValueError("batched_pairs 和 independent_train_pairs 需要是 true 或 false")
     if config.seed < 0 or config.threads < 1:
         raise ValueError("随机种子需要为非负值，CPU 线程数需要大于 0")
     return config

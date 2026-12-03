@@ -8,6 +8,7 @@ from matplotlib.figure import Figure
 from matplotlib.ticker import MaxNLocator
 from torch import Tensor, nn
 
+from ..common.backbone import ARCHITECTURE_IMAGE_SIZES
 from ..common.figures import (
     BLUE, FIGURE_STYLE, GRID, RUST,
     diagram_arrow as _diagram_arrow,
@@ -104,7 +105,7 @@ def _plot_architecture(output_dir: Path, architecture: str) -> None:
 
     Args:
         output_dir (Path): 结构图输出目录。
-        architecture (str): 待绘制的网络布局，可取 valid28、spatial28 或 paper105。
+        architecture (str): 待绘制的网络布局，可取 valid28、spatial28、spatial32 或 paper105。
 
     Raises:
         ValueError: 布局名称没有对应的结构图。
@@ -119,13 +120,17 @@ def _plot_architecture(output_dir: Path, architecture: str) -> None:
             "Flatten / FC\nSigmoid\n4,096 features",
         ]
         convolution_note = "Conv: ReLU, stride 1, no padding. Pool: 2 × 2, stride 2, floor."
-    elif architecture == "spatial28":
+    elif architecture in ("spatial28", "spatial32"):
+        size = ARCHITECTURE_IMAGE_SIZES[architecture]
+        pool_1_size = size // 2
+        pool_2_size = pool_1_size // 2
+        pool_3_size = pool_2_size // 2
         stages = [
-            "Image\n1 × 28 × 28",
-            "Conv 5 × 5\n64 × 28 × 28\nPool\n64 × 14 × 14",
-            "Conv 3 × 3\n128 × 14 × 14\nPool\n128 × 7 × 7",
-            "Conv 3 × 3\n128 × 7 × 7\nPool\n128 × 3 × 3",
-            "Conv 3 × 3\n256 × 3 × 3",
+            f"Image\n1 × {size} × {size}",
+            f"Conv 5 × 5\n64 × {size} × {size}\nPool\n64 × {pool_1_size} × {pool_1_size}",
+            f"Conv 3 × 3\n128 × {pool_1_size} × {pool_1_size}\nPool\n128 × {pool_2_size} × {pool_2_size}",
+            f"Conv 3 × 3\n128 × {pool_2_size} × {pool_2_size}\nPool\n128 × {pool_3_size} × {pool_3_size}",
+            f"Conv 3 × 3\n256 × {pool_3_size} × {pool_3_size}",
             "Flatten / FC\nSigmoid\n4,096 features",
         ]
         convolution_note = "Conv: ReLU, stride 1, zero padding (2, 1, 1, 1). Pool: 2 × 2, stride 2, floor."

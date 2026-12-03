@@ -3,7 +3,7 @@
 import torch
 from torch import nn
 
-ARCHITECTURE_IMAGE_SIZES = {"valid28": 28, "spatial28": 28, "paper105": 105}
+ARCHITECTURE_IMAGE_SIZES = {"valid28": 28, "spatial28": 28, "spatial32": 32, "paper105": 105}
 
 
 class KochBackbone(nn.Module):
@@ -13,7 +13,7 @@ class KochBackbone(nn.Module):
         """创建四层卷积、三次池化和全连接特征层。
 
         Args:
-            architecture (str): 编码器布局，可取 valid28、spatial28 或 paper105。
+            architecture (str): 编码器布局，可取 valid28、spatial28、spatial32 或 paper105。
             embedding_dim (int): 全连接特征的维数，任务 1 沿用默认值 4096。
 
         Raises:
@@ -21,7 +21,7 @@ class KochBackbone(nn.Module):
         """
         super().__init__()
         self.architecture = architecture
-        # 三种布局采用相同的通道数和池化位置。
+        # 各布局采用相同的通道数和池化位置。
         if architecture == "valid28":
             # 原始课程基线的有效卷积，空间尺寸 28 → 12 → 5 → 2 → 1。
             self.conv1 = nn.Conv2d(1, 64, kernel_size=5)
@@ -29,13 +29,15 @@ class KochBackbone(nn.Module):
             self.conv3 = nn.Conv2d(128, 128, kernel_size=2)
             self.conv4 = nn.Conv2d(128, 256, kernel_size=2)
             flattened_features = 256
-        elif architecture == "spatial28":
-            # 用对称填充保留字形的空间位置，池化后依次为 14、7、3。
+        elif architecture in ("spatial28", "spatial32"):
+            # 三次池化后，28 输入保留 3×3，32 输入保留 4×4。卷积布局相同。
             self.conv1 = nn.Conv2d(1, 64, kernel_size=5, padding=2)
             self.conv2 = nn.Conv2d(64, 128, kernel_size=3, padding=1)
             self.conv3 = nn.Conv2d(128, 128, kernel_size=3, padding=1)
             self.conv4 = nn.Conv2d(128, 256, kernel_size=3, padding=1)
-            flattened_features = 256 * 3 * 3
+            image_size = ARCHITECTURE_IMAGE_SIZES[architecture]
+            output_size = image_size // 8
+            flattened_features = 256 * output_size * output_size
         elif architecture == "paper105":
             # 原文图 4 的有效卷积。三次池化后依次为 48、21、9，最后卷积后为 6。
             self.conv1 = nn.Conv2d(1, 64, kernel_size=10)
@@ -55,8 +57,7 @@ class KochBackbone(nn.Module):
         """提取一批灰度图像的线性特征，供任务 1 的 sigmoid 或其他任务的输出层使用。
 
         Args:
-            images (torch.Tensor): 形状为 (B, 1, H, W) 的图像批次。课程版的边长为 28，
-                论文版为 105。
+            images (torch.Tensor): 形状为 (B, 1, H, W) 的图像批次，边长取所选布局的输入尺寸。
 
         Returns:
             torch.Tensor: 形状为 (B, D) 的线性特征，其中 D 为配置的特征维数。

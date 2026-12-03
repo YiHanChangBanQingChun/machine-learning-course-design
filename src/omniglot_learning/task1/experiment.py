@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import asdict, replace
 import json
 from pathlib import Path
@@ -9,7 +10,6 @@ from time import perf_counter
 
 import torch
 from torch import nn
-from torch.utils.data import DataLoader
 
 from ..common.config import TrainingConfig
 from ..common.data import WAYS, build_episodes, load_data, read_image
@@ -23,6 +23,7 @@ from ..common.runtime import (
     write_history,
     write_json,
 )
+from .batches import BatchedTrainingPairs
 from .config import Config
 from .evaluation import episode_probabilities, evaluate_episodes, score_pairs, select_threshold, verification_accuracy
 from .model import KochSiamese, OPTIMIZER_LAYERS
@@ -90,14 +91,15 @@ def build_optimizer(model: KochSiamese, config: Config) -> torch.optim.SGD:
 
 
 def train_epoch(
-    model: KochSiamese, loader: DataLoader, optimizer: torch.optim.SGD, device: torch.device,
+    model: KochSiamese, loader: Iterable[tuple[torch.Tensor, torch.Tensor, torch.Tensor]],
+    optimizer: torch.optim.SGD, device: torch.device,
     scaler: torch.amp.GradScaler | None = None,
 ) -> float:
     """完成一轮图像对训练，并让两条分支的梯度更新同一组参数。
 
     Args:
         model (KochSiamese): 待训练的共享权重网络。
-        loader (DataLoader): 当前这一轮的图像对与标签加载器。
+        loader (Iterable): 当前这一轮的图像对与标签批次。
         optimizer (torch.optim.SGD): 用于更新模型参数的优化器。
         device (torch.device): 模型与训练批次使用的设备。
         scaler (torch.amp.GradScaler | None): CUDA 混合精度的梯度缩放器。默认以 FP32 张量训练。
@@ -161,6 +163,10 @@ def checkpoint_signature(config: Config, data_description: dict) -> dict:
         signature["training_precision"] = "cuda_amp_fp16"
     if protocol_version == KOCH_PROTOCOL_VERSION and config.legacy_sgd:
         signature["legacy_sgd"] = True
+    if config.batched_pairs:
+        signature["training_pair_batching"] = "batched_affine_v1"
+    if config.independent_train_pairs:
+        signature["independent_train_pairs"] = True
     return signature
 
 
@@ -199,6 +205,8 @@ class Experiment:
         result["affine_copies"] = config.training.affine_copies
         result["effective_train_pairs"] = config.training.train_pairs * (1 + config.training.affine_copies)
         result["legacy_protocol"] = config.legacy_protocol
+        result["batched_pairs"] = config.batched_pairs
+        result["independent_train_pairs"] = config.independent_train_pairs or config.legacy_protocol
         result["run_dir"] = str(config.run_dir)
         score_l2 = config.training.weight_decay / 2
         score_layer = config.layers.get("similarity_layer")
@@ -275,6 +283,8 @@ class Experiment:
                 config = replace(config, legacy_protocol=True)
         torch.manual_seed(config.seed)
         model = KochSiamese(config.architecture).to(self.device)
+        if config.batched_pairs and is_cuda:
+            model.to(memory_format=torch.channels_last)
 
         optimizer = build_optimizer(model, config)
         if resume:
@@ -306,6 +316,7 @@ class Experiment:
             "parameter_count": sum(parameter.numel() for parameter in model.parameters()),
             "momentum_update": momentum_update,
             "training_precision": training_precision,
+            "batched_pairs": config.batched_pairs,
         }
         write_json(config.run_dir / "config.json", config.snapshot())
         write_json(config.run_dir / "environment.json", environment)
@@ -318,8 +329,10 @@ class Experiment:
 
         # 训练轮次之间只改变访问顺序。两种验证数据在训练开始时固定。
         use_koch_protocol = not config.legacy_protocol
+        matched_training_pairs = use_koch_protocol and not config.independent_train_pairs
         train_pairs = PairDataset(
-            corpus, train, settings.train_pairs, config.seed, settings.affine_copies, matched_pairs=use_koch_protocol,
+            corpus, train, settings.train_pairs, config.seed, settings.affine_copies,
+            matched_pairs=matched_training_pairs,
         )
         validation_pairs = PairDataset(
             corpus, validation, settings.validation_pairs, config.seed + 1, matched_pairs=use_koch_protocol,
@@ -330,6 +343,12 @@ class Experiment:
             f"validation_pairs={len(validation_pairs)} precision={training_precision}",
             flush=True,
         )
+        batched_pairs = None
+        if config.batched_pairs:
+            prepare_start = perf_counter()
+            batched_pairs = BatchedTrainingPairs(train_pairs, self.device)
+            environment["pair_batch_preparation_seconds"] = perf_counter() - prepare_start
+            write_json(config.run_dir / "environment.json", environment)
         start_epoch = len(state["history"]) + 1
         for epoch in range(start_epoch, settings.max_epochs + 1):
             # 训练轮次之间的随机种子不同，保证每轮访问顺序不同。验证集和测试集的划分、查询和候选图固定。
@@ -339,7 +358,11 @@ class Experiment:
                 torch.cuda.synchronize(self.device)
                 torch.cuda.reset_peak_memory_stats(self.device)
             train_start = perf_counter()
-            train_loader = make_loader(train_pairs, settings, config.seed + 1000 + epoch, shuffle=True)
+            loader_seed = config.seed + 1000 + epoch
+            if batched_pairs is None:
+                train_loader = make_loader(train_pairs, settings, loader_seed, shuffle=True)
+            else:
+                train_loader = batched_pairs.batches(settings, loader_seed)
             train_loss = train_epoch(model, train_loader, optimizer, self.device, scaler)
             train_seconds = perf_counter() - train_start
             train_peak_allocated_mib = None

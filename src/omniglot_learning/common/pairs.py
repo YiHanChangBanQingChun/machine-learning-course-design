@@ -164,6 +164,12 @@ class PairDataset(Dataset):
         pair_count = len(self.labels)
         return pair_count
 
+    def affine_seeds(self, index: int) -> tuple[int, int]:
+        """由有效图像对索引派生两张图各自的仿射种子，两张图独立采样。"""
+        seed_1 = self.seed + index * 2
+        seed_2 = seed_1 + 1
+        return seed_1, seed_2
+
     def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """按索引读取图像对，若索引指向增强副本则分别变换两张图。
 
@@ -187,8 +193,8 @@ class PairDataset(Dataset):
         x1 = self.corpus.images[pair_record.image_index_1]
         x2 = self.corpus.images[pair_record.image_index_2]
         if index >= base_count:
-            base_seed = self.seed + index * 2
-            x1 = distort_image(x1, random.Random(base_seed))
-            x2 = distort_image(x2, random.Random(base_seed + 1))
+            seed_1, seed_2 = self.affine_seeds(index)
+            x1 = distort_image(x1, random.Random(seed_1))
+            x2 = distort_image(x2, random.Random(seed_2))
         y = self.labels[index]
         return x1, x2, y

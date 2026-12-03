@@ -129,12 +129,12 @@ def describe_data(corpus: Corpus, splits: tuple[Split, ...]) -> dict:
 
 
 def make_loader(
-    dataset: Dataset, settings: BatchSettings, seed: int, shuffle: bool,
+    dataset: Dataset | range, settings: BatchSettings, seed: int, shuffle: bool,
 ) -> DataLoader:
     """使用独立、固定种子的生成器构造批次加载器。
 
     Args:
-        dataset (Dataset): 为当前任务提供训练或评估样本的数据集。
+        dataset (Dataset | range): 提供样本的数据集，或由训练端批量取样时使用的索引范围。
         settings (BatchSettings): 提供批大小和加载工作进程数的配置。
         seed (int): 当前加载器的随机种子。
         shuffle (bool): 是否打乱数据集的访问顺序。

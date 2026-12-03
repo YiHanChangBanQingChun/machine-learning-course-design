@@ -6,8 +6,11 @@ import unittest
 
 import torch
 
+from omniglot_learning.common.config import TrainingConfig
 from omniglot_learning.common.data import TEST_ALPHABETS, build_episodes, load_data
 from omniglot_learning.common.pairs import PairDataset
+from omniglot_learning.common.runtime import make_loader
+from omniglot_learning.task1.batches import BatchedTrainingPairs
 
 
 ROOT = Path(__file__).resolve().parents[1] / "data"
@@ -32,8 +35,10 @@ class OmniglotProtocolTests(unittest.TestCase):
             self.assertFalse(observed_alphabets.intersection(split.alphabets))
             observed_alphabets.update(split.alphabets)
             image_count = 0
-            for alphabet in split.alphabets.values():
+            for alphabet_name, alphabet in split.alphabets.items():
+                selected_drawers = set(split.drawers_by_alphabet[alphabet_name])
                 for character in alphabet.values():
+                    self.assertEqual(set(character), selected_drawers)
                     for image_index in character.values():
                         self.assertNotIn(image_index, observed_indices)
                         observed_indices.add(image_index)
@@ -71,6 +76,20 @@ class OmniglotProtocolTests(unittest.TestCase):
             start = 120 * copy_number
             copy_labels = pairs.labels[start:start + 120]
             torch.testing.assert_close(copy_labels, original_labels)
+
+    def test_batched_pairs_match_scalar_order_and_augmentation(self) -> None:
+        """逐对路径和批量路径共享同一轮样本顺序、标签与仿射种子。"""
+        settings = TrainingConfig(batch_size=37)
+        for affine_copies in (0, 8):
+            with self.subTest(affine_copies=affine_copies):
+                pairs = PairDataset(self.corpus, self.train, 60, 42, affine_copies, matched_pairs=True)
+                reference = make_loader(pairs, settings, 51, shuffle=True)
+                loader = BatchedTrainingPairs(pairs, torch.device("cpu"))
+                batches = loader.batches(settings, 51)
+                for expected, actual in zip(reference, batches, strict=True):
+                    for expected_image, actual_image in zip(expected[:2], actual[:2], strict=True):
+                        torch.testing.assert_close(actual_image, expected_image, rtol=1e-5, atol=3e-6)
+                    self.assertTrue(torch.equal(expected[2], actual[2]))
 
     def test_matched_pairs_balance_anchors_and_ordered_drawer_slots(self) -> None:
         """同一个锚图和候选编号所产生的正对、负对数量相同。"""

@@ -61,7 +61,7 @@ omniglot task-t --help
 
 解压作者发布的两份数据到 `data/omniglot-py/`。该目录下应直接包含 `images_background/` 和 `images_evaluation/`，各自按字母表、字符目录存放 PNG。[背景集](https://github.com/brendenlake/omniglot/blob/master/python/images_background.zip) · [评估集](https://github.com/brendenlake/omniglot/blob/master/python/images_evaluation.zip)
 
-任务 1–3 和任务 4 的方式 1 沿用 Koch 等的 30／10／10 个字母表划分。讲义所说的 40 个背景字母表包括公开数据 `images_background` 的 30 个训练字母表和 `images_evaluation` 中的 10 个验证字母表。`images_evaluation` 中另有讲义列出的 10 个固定测试字母表。训练使用每字符的 01–12 号图，验证使用 13–16 号，测试的四个编号由各字母表的 Lake 轮次确定。公开 PNG 的后缀用作字母表内书写编号，跨字母表的真实书写者身份无法从编号确认。[讲义任务 1 摘录](docs/mission-2.md) · [Koch 等 §4.1–4.3](https://www.cs.toronto.edu/~zemel/documents/oneshot1.pdf#page=5)
+任务 1–3 和任务 4 的方式 1 沿用 Koch 等的 30／10／10 个字母表划分。讲义所说的 40 个背景字母表包括公开数据 `images_background` 的 30 个训练字母表和 `images_evaluation` 中的 10 个验证字母表。`images_evaluation` 中另有讲义列出的 10 个固定测试字母表。每个字母表先选一组书写编号，整套字符共用。训练选择编号 01–12，验证选择 13–16，测试的四个编号由该表的两轮 Lake 题确定。公开 PNG 的编号用于表内书写者分组，跨字母表的真实参与者身份无法从编号确认。[讲义任务 1 摘录](docs/mission-2.md) · [Koch 等 §4.1–4.3](https://www.cs.toronto.edu/~zemel/documents/oneshot1.pdf#page=5)
 
 任务 1–3 和任务 4 方式 1 各用 320 次固定验证查询。新版任务 1 的验证组独立抽取字母表，任务 2、3 和任务 4 方式 1 沿用按字母表轮流抽样的验证题。正式测试共用 Lake 的 20 组公开轮次，每组 20 次查询、20 类各一张候选，共 400 次查询。[协议核对](course-audit.md#2026-12-03--任务-1-与-koch-原流程逐项核对) · [Lake 官方评估包](https://github.com/brendenlake/omniglot/blob/master/python/one-shot-classification/all_runs.zip)
 
@@ -156,6 +156,7 @@ omniglot task4 --config configs/task4/report_closed_set.toml train
 | 名称 | 怎么选 | 输入与网络 | 默认预算与目录 |
 | --- | --- | --- | --- |
 | **course** | `--profile course`，省略入口时也使用它 | 图像缩放到 28×28，使用 `spatial28`，末层特征图为 256×3×3 | 30k 无增强，最多 200 轮。目录前缀为 `runs/task1_course` |
+| **course32** | `--profile course32` | 32×32 的课程尺寸对照，通道与卷积布局同 `course`，末层特征图为 256×4×4 | 30k 无增强，默认批量读取图像对。用 `--variant 150k` 启动 150k 无增强 |
 | **paper** | `--profile paper` | 保留原生 105×105，按论文图 4 使用 10／7／4／4 的有效卷积，末层特征图为 256×6×6 | 30k 无增强，最多 200 轮。目录前缀为 `runs/task1_paper/30k` |
 | **spatial** | `--config configs/task1/experiments/spatial.toml` | 与当前 `course` 使用同一个 `spatial28` 网络 | 历史 30k 空间布局对照，最多 30 轮。目录前缀为 `runs/task1_spatial` |
 
@@ -204,6 +205,8 @@ omniglot task1 --profile paper --variant 90k --amp --run-dir runs/task1_paper/90
 
 打开旧检查点时，程序按其签名读取原协议。若要从头重跑旧规则，可传 `--legacy-protocol`，新目录前缀会追加 `-legacy-protocol`。自定义 TOML 可以在顶层设置 `legacy_protocol = true`。
 
+如果只比较训练采样，保持选用的预设、预算、种子、验证和优化参数相同，给其中一组加 `--independent-train-pairs`。这会改用独立正负训练配对，并生成独立归档。[旧权重复评与重跑判断](course-audit.md#书写者身份的证据与旧实验重跑范围)
+
 历史 `spatial` 运行若已归档到 `runs/task1_spatial/`，按原配置复核。其他归档位置可通过 `--run-dir` 指定。
 
 ```text
@@ -221,6 +224,8 @@ omniglot task1 --config configs/task1/experiments/spatial.toml --run-dir runs/ta
 | 150k | `150k`／150,000 | `150k-affine`／1,350,000 |
 
 28×28 的 30k 仿射组可用 `omniglot task1 --profile course --variant 30k-affine inspect` 核对 270,000 对，再以相同选项运行 `train`、`evaluate` 和 `figures`。
+
+Windows CUDA 可使用 `--batched-pairs`。该选项把固定配对索引和预计算的仿射矩阵放在训练设备上，采用同一批次顺序与随机种子；图像按批插值，网络在 CUDA 训练时采用 channels-last 格式。预设 `course32` 默认启用此路径。一次性矩阵准备时间在 `environment.json` 中记录，逐轮时间与显存峰值在 `history.csv` 中记录。
 
 Win11 日常实验可从 30k 或 90k AMP 开始。下面两条分别启动评分层 L2 对照和有限预算的仿射对照。
 
