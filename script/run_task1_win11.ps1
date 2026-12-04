@@ -18,7 +18,8 @@ param(
     [string]$BatchDirectory = 'runs/reproduction/task1-win11',
     [string]$Python = $env:OMNIGLOT_PYTHON,
     [switch]$List,
-    [string]$FromCase
+    [string]$FromCase,
+    [switch]$Followup
 )
 
 $ErrorActionPreference = 'Stop'
@@ -83,7 +84,8 @@ function Test-Outputs {
 
     foreach ($name in $Names) {
         $path = Join-Path $Directory $name
-        $file = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
+        # 阶段标记以点开头。文件带隐藏属性时也要识别已完成的阶段。
+        $file = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
         if ($file -isnot [IO.FileInfo] -or $file.Length -eq 0) { return $false }
     }
     return $true
@@ -105,7 +107,7 @@ function Clear-StageMarker {
     param([string]$RunDirectory, [string]$Name)
 
     $path = Join-Path $RunDirectory $Name
-    if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path }
+    if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force }
 }
 
 function Invoke-Task1Job {
@@ -113,8 +115,14 @@ function Invoke-Task1Job {
 
     $jobDirectory = Join-Path $SeedDirectory $Experiment.Name
     [void][IO.Directory]::CreateDirectory($jobDirectory)
-    $options = @('--profile', $Experiment.Profile, '--variant', $Experiment.Variant,
-                 '--device', 'cuda', '--amp', '--batched-pairs', '--seed', "$Seed")
+    if ($Experiment.Config) {
+        # 自定义配置已包含配对预算，CLI 不允许再传 --variant。
+        $options = @('--config', $Experiment.Config)
+    }
+    else {
+        $options = @('--profile', $Experiment.Profile, '--variant', $Experiment.Variant)
+    }
+    $options += @('--device', 'cuda', '--amp', '--batched-pairs', '--seed', "$Seed")
     if ($Experiment.Independent) { $options += '--independent-train-pairs' }
 
     # 同一批次的同名组合应使用相同参数，避免混用其他实验的检查点。
@@ -181,27 +189,43 @@ function Invoke-Task1Job {
     Write-Host "完成 $runDirectory"
 }
 
-$experiments = @(foreach ($variant in '150k', '30k-affine', '90k-affine') {
-    foreach ($profile in 'course32', 'course') {
-        [pscustomobject]@{
-            Name = "$profile-$variant"
-            Profile = $profile
-            Variant = $variant
-            Independent = $false
-        }
+if ($Followup) {
+    $modulePath = Join-Path $PSScriptRoot 'task1_win11_followup.psm1'
+    Import-Module -Name $modulePath -Scope Local
+    $experiments = @(Get-Task1FollowupExperiments)
+    if (-not $PSBoundParameters.ContainsKey('BatchDirectory')) {
+        $BatchDirectory = 'runs/reproduction/task1-win11-followup'
     }
-})
-$experiments += [pscustomobject]@{
-    Name = 'course-150k-independent'
-    Profile = 'course'
-    Variant = '150k'
-    Independent = $true
+    if (-not $Case -and -not $FromCase -and -not $List) {
+        $experiments = @($experiments | Where-Object { $_.RunByDefault })
+    }
 }
-$experiments += [pscustomobject]@{
-    Name = 'paper81-150k'
-    Profile = 'paper81'
-    Variant = '150k'
-    Independent = $false
+else {
+    $experiments = @(foreach ($variant in '150k', '30k-affine', '90k-affine') {
+        foreach ($profile in 'course32', 'course') {
+            [pscustomobject]@{
+                Name = "$profile-$variant"
+                Profile = $profile
+                Variant = $variant
+                Config = $null
+                Independent = $false
+            }
+        }
+    })
+    $experiments += [pscustomobject]@{
+        Name = 'course-150k-independent'
+        Profile = 'course'
+        Variant = '150k'
+        Config = $null
+        Independent = $true
+    }
+    $experiments += [pscustomobject]@{
+        Name = 'paper81-150k'
+        Profile = 'paper81'
+        Variant = '150k'
+        Config = $null
+        Independent = $false
+    }
 }
 
 if ($Case -and $FromCase) {
@@ -226,7 +250,12 @@ elseif ($Case) {
     $experiments = $experiments | Where-Object { $_.Name -in $Case }
 }
 if ($List) {
-    $experiments | Format-Table Name, Profile, Variant, Independent
+    if ($Followup) {
+        $experiments | Format-Table Name, RunByDefault, Profile, Variant
+    }
+    else {
+        $experiments | Format-Table Name, Profile, Variant, Independent
+    }
     return
 }
 

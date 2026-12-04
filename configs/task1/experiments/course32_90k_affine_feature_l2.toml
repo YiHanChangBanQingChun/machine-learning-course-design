@@ -1,0 +1,17 @@
+# 对照 course32 的 90k 仿射组。仅提高全连接特征层的 L2 系数。
+data_dir = "data"
+run_dir = "runs/task1_course32_90k-affine-feature-l2"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "spatial32"
+batched_pairs = true
+
+[training]
+# 90,000 个基础对加八份仿射副本，每轮共 810,000 对。
+train_pairs = 90000
+affine_copies = 8
+
+[layers.feature_layer]
+# λ 从 5e-5 提高到 2e-4；优化器使用的 weight_decay 为 2λ。
+l2_penalty = 0.0002

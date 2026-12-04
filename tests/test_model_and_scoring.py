@@ -143,6 +143,19 @@ class KochSiameseTests(unittest.TestCase):
                 if name == "150k":
                     self.assertEqual(paper81_config, paper81)
 
+    def test_feature_l2_followup_preserves_the_90k_affine_baseline(self) -> None:
+        """核对新配置仅改变特征层的权重 L2，使用独立的运行目录。"""
+        project_root = Path(__file__).resolve().parents[1]
+        profile = load_config(project_root / "configs/task1/course32.toml", project_root)
+        baseline = select_paper_variant(profile, "90k-affine")
+        config_path = project_root / "configs/task1/experiments/course32_90k_affine_feature_l2.toml"
+        followup = load_config(config_path, project_root)
+        expected_layers = {"feature_layer": LayerConfig(l2_penalty=0.0002)}
+        unchanged_settings = replace(followup, layers={}, run_dir=baseline.run_dir)
+        self.assertEqual(followup.layers, expected_layers)
+        self.assertEqual(unchanged_settings, baseline)
+        self.assertNotEqual(followup.run_dir, baseline.run_dir)
+
     def test_layerwise_learning_rate_momentum_and_l2(self) -> None:
         """核对逐层学习率、动量和 L2 系数对优化器的影响。"""
         model = KochSiamese()

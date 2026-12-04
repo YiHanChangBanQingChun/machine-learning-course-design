@@ -259,6 +259,19 @@ omniglot task1 --profile course32 --variant 150k --device cuda --amp figures
 
 默认结果放在 `runs/reproduction/task1-win11/seed-42/`。每组有单独的参数记录、阶段日志和带时间戳的运行目录。终端中断或命令失败后，重新执行同一命令会从本组检查点续训，补做缺少的阶段，并跳过已完成的阶段。用 `-Seed` 另跑种子，或用 `-BatchDirectory` 建立一批全新的归档。
 
+#### Win11 任务 1 补充对照
+
+在 Windows PowerShell 5.1 的仓库根目录运行。补充脚本使用独立批次目录 `runs/reproduction/task1-win11-followup/seed-42/`，各组依次训练、评估和出图。重跑原命令会续训并补做缺少的阶段。
+
+```powershell
+.\script\run_task1_followup_win11.ps1 -List
+.\script\run_task1_followup_win11.ps1
+```
+
+默认先跑 `course32-90k-affine-feature-l2`。它以首批的 `course32-90k-affine` 为对照，只把 `feature_layer` 的 L2 系数从 `5e-5` 提到 `2e-4`。接着跑 `course-150k-affine`，以 `course-90k-affine` 为对照，在同一 28×28 骨干和八副本规则下，将每轮有效对数由 810,000 增至 1,350,000。各组继续用相同的 320 道 20-way 验证题选权重。
+
+要做同预算的有效卷积对照，可单独执行 `.\script\run_task1_followup_win11.ps1 -Case paper81-30k-affine`。这一组选用 81×81 和 30k 基础对加八份仿射，轮时接近五分钟预算，建议先看实际日志。对照入口仍可用 `-Python`、`-Seed` 和 `-BatchDirectory`。
+
 下面两条 105×105 论文尺寸命令分别启动评分层 L2 对照和有限预算的仿射对照。
 
 ```powershell
