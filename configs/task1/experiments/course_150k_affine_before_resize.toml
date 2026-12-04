@@ -1,0 +1,15 @@
+# 对照 course-150k-affine。仅变更增强副本的栅格化顺序。
+data_dir = "data"
+run_dir = "runs/task1_course_150k-affine-before-resize"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "spatial28"
+batched_pairs = true
+# 在 105×105 原图上应用同一组矩阵，再缩到 28×28。
+affine_before_resize = true
+
+[training]
+# 保留 150,000 个基础对并添加八份副本，每轮共 1,350,000 对。
+train_pairs = 150000
+affine_copies = 8

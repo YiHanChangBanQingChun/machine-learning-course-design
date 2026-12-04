@@ -19,7 +19,8 @@ param(
     [string]$Python = $env:OMNIGLOT_PYTHON,
     [switch]$List,
     [string]$FromCase,
-    [switch]$Followup
+    [switch]$Followup,
+    [switch]$Refinement
 )
 
 $ErrorActionPreference = 'Stop'
@@ -189,12 +190,22 @@ function Invoke-Task1Job {
     Write-Host "完成 $runDirectory"
 }
 
-if ($Followup) {
+if ($Followup -and $Refinement) {
+    throw '-Followup 和 -Refinement 只能指定其中之一。'
+}
+if ($Followup -or $Refinement) {
     $modulePath = Join-Path $PSScriptRoot 'task1_win11_followup.psm1'
     Import-Module -Name $modulePath -Scope Local
-    $experiments = @(Get-Task1FollowupExperiments)
+    if ($Refinement) {
+        $experiments = @(Get-Task1RefinementExperiments)
+        $defaultBatchDirectory = 'runs/reproduction/task1-win11-refinement'
+    }
+    else {
+        $experiments = @(Get-Task1FollowupExperiments)
+        $defaultBatchDirectory = 'runs/reproduction/task1-win11-followup'
+    }
     if (-not $PSBoundParameters.ContainsKey('BatchDirectory')) {
-        $BatchDirectory = 'runs/reproduction/task1-win11-followup'
+        $BatchDirectory = $defaultBatchDirectory
     }
     if (-not $Case -and -not $FromCase -and -not $List) {
         $experiments = @($experiments | Where-Object { $_.RunByDefault })
@@ -250,7 +261,7 @@ elseif ($Case) {
     $experiments = $experiments | Where-Object { $_.Name -in $Case }
 }
 if ($List) {
-    if ($Followup) {
+    if ($Followup -or $Refinement) {
         $experiments | Format-Table Name, RunByDefault, Profile, Variant
     }
     else {

@@ -69,6 +69,7 @@ class Config:
         legacy_protocol (bool): 是否复跑旧归档的配对、验证抽样与优化规则。
         batched_pairs (bool): 是否在训练设备上按批读取配对并执行仿射。
         independent_train_pairs (bool): 是否单独将训练配对切换为旧式独立正负抽样。
+        affine_before_resize (bool): 增强副本是否先在 105×105 原图上仿射，再缩到输入尺寸。
     """
 
     data_dir: Path
@@ -84,6 +85,7 @@ class Config:
     legacy_protocol: bool = False
     batched_pairs: bool = False
     independent_train_pairs: bool = False
+    affine_before_resize: bool = False
 
     @property
     def image_size(self) -> int:
@@ -150,6 +152,8 @@ def load_config(path: Path, project_root: Path) -> Config:
         raise ValueError("legacy_protocol 需要是 true 或 false")
     if not isinstance(config.batched_pairs, bool) or not isinstance(config.independent_train_pairs, bool):
         raise ValueError("batched_pairs 和 independent_train_pairs 需要是 true 或 false")
+    if not isinstance(config.affine_before_resize, bool):
+        raise ValueError("affine_before_resize 需要是 true 或 false")
     if config.seed < 0 or config.threads < 1:
         raise ValueError("随机种子需要为非负值，CPU 线程数需要大于 0")
     return config

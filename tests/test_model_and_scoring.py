@@ -156,6 +156,29 @@ class KochSiameseTests(unittest.TestCase):
         self.assertEqual(unchanged_settings, baseline)
         self.assertNotEqual(followup.run_dir, baseline.run_dir)
 
+    def test_refinement_configs_preserve_the_150k_affine_baseline(self) -> None:
+        """仿射顺序与逐层学习率分别出现在独立配置，续训签名也能区分顺序。"""
+        project_root = Path(__file__).resolve().parents[1]
+        profile = load_config(project_root / "configs/task1/course.toml", project_root)
+        # Win11 基线由批跑入口启用批量配对。
+        profile = replace(profile, batched_pairs=True)
+        baseline = select_paper_variant(profile, "150k-affine")
+        directory = project_root / "configs/task1/experiments"
+        affine_order = load_config(directory / "course_150k_affine_before_resize.toml", project_root)
+        feature_lr = load_config(directory / "course_150k_affine_feature_lr.toml", project_root)
+        self.assertNotEqual(affine_order.run_dir, baseline.run_dir)
+        self.assertNotEqual(feature_lr.run_dir, baseline.run_dir)
+        self.assertEqual(replace(affine_order, affine_before_resize=False, run_dir=baseline.run_dir), baseline)
+        self.assertEqual(replace(feature_lr, layers={}, run_dir=baseline.run_dir), baseline)
+        self.assertEqual(feature_lr.layers, {"feature_layer": LayerConfig(learning_rate=0.005)})
+
+        description = {"sha256": "resized", "affine_source_sha256": "original"}
+        signature = checkpoint_signature(baseline, description)
+        self.assertNotIn("affine_source_sha256", signature)
+        signature["affine_before_resize"] = True
+        signature["affine_source_sha256"] = "original"
+        self.assertEqual(checkpoint_signature(affine_order, description), signature)
+
     def test_layerwise_learning_rate_momentum_and_l2(self) -> None:
         """核对逐层学习率、动量和 L2 系数对优化器的影响。"""
         model = KochSiamese()

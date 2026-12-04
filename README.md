@@ -270,9 +270,31 @@ omniglot task1 --profile course32 --variant 150k --device cuda --amp figures
 
 默认先跑 `course32-90k-affine-feature-l2`。它以首批的 `course32-90k-affine` 为对照，只把 `feature_layer` 的 L2 系数从 `5e-5` 提到 `2e-4`。接着跑 `course-150k-affine`，以 `course-90k-affine` 为对照，在同一 28×28 骨干和八副本规则下，将每轮有效对数由 810,000 增至 1,350,000。各组继续用相同的 320 道 20-way 验证题选权重。
 
-要做同预算的有效卷积对照，可单独执行 `.\script\run_task1_followup_win11.ps1 -Case paper81-30k-affine`。这一组选用 81×81 和 30k 基础对加八份仿射，轮时接近五分钟预算，建议先看实际日志。对照入口仍可用 `-Python`、`-Seed` 和 `-BatchDirectory`。
+要做同预算的有效卷积对照，可单独执行 `.\script\run_task1_followup_win11.ps1 -Case paper81-30k-affine`。这一组选用 81×81 和 30k 基础对加八份仿射，可从训练日志查看实际轮时。对照入口仍可用 `-Python`、`-Seed` 和 `-BatchDirectory`。
 
-下面两条 105×105 论文尺寸命令分别启动评分层 L2 对照和有限预算的仿射对照。
+#### Win11 任务 1 高预算对照
+
+在 Windows PowerShell 5.1 中运行。各组使用 150k 基础对加八份仿射副本，每轮共 1,350,000 对。默认按下表顺序运行前三组，完成每组的训练、正式评估和出图。
+
+```powershell
+.\script\run_task1_refinement_win11.ps1 -List
+.\script\run_task1_refinement_win11.ps1
+```
+
+| 组合 | 改动 | 对照 |
+| --- | --- | --- |
+| `course32-150k-affine` | 32×32 课程骨干的基础对由 90k 增至 150k | `course32-90k-affine` |
+| `course-150k-affine-before-resize` | 增强副本先在 105×105 上按原矩阵仿射，再抗混叠缩到 28×28 | `course-150k-affine` |
+| `course-150k-affine-feature-lr` | 28×28 的 4096 维特征层初始学习率从 `0.01` 降至 `0.005`，该层仍每轮乘 `0.99` | `course-150k-affine` |
+| `paper81-150k-affine` | 81×81 有效卷积骨干增加八份仿射副本，显式使用 `-Case paper81-150k-affine` 执行 | `paper81-150k` |
+
+批次目录为 `runs/reproduction/task1-win11-refinement/seed-42/`。中断后用同一命令续训，也可用 `-Case` 选择指定组合。按固定的 320 道验证题选取权重，保留 20 轮早停及同一套 400 道正式测试题。
+
+仿射顺序通过批量配对配置中的 `affine_before_resize = true` 开启。基础对、验证和测试继续读取原预处理图像。逐层设置可在自定义 TOML 的 `[layers.feature_layer]` 等段落里调整，每个新对照保存在独立的运行目录。
+
+#### 105×105 论文尺寸的历史对照
+
+下面两条命令分别启动评分层 L2 对照和有限预算的仿射对照。
 
 ```powershell
 omniglot task1 --profile paper --variant 30k --amp --score-l2 5e-4 train

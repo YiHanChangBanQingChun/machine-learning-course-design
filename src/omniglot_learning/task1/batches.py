@@ -4,6 +4,7 @@ from collections.abc import Iterator
 import random
 
 import torch
+from torch.nn import functional as F
 
 from ..common.augmentation import inverse_affine_matrices, sample_affine_components, warp_images
 from ..common.pairs import PairDataset
@@ -43,12 +44,16 @@ def _prepare_affine_matrices(pairs: PairDataset, device: torch.device) -> torch.
 class BatchedTrainingPairs:
     """缓存图像库、配对索引与仿射矩阵，每批只执行一次栅格变换。"""
 
-    def __init__(self, pairs: PairDataset, device: torch.device) -> None:
+    def __init__(
+        self, pairs: PairDataset, device: torch.device, *, affine_source_images: torch.Tensor | None = None,
+    ) -> None:
         """把训练所需的图像和索引放到选定设备，并准备固定仿射矩阵。
 
         Args:
             pairs (PairDataset): 提供基础配对、训练图像和增强种子的固定训练池。
             device (torch.device): 进行仿射和模型运算的设备。
+            affine_source_images (torch.Tensor | None): 与图像库索引一致的原始尺寸图像。
+                提供时只用于增强副本，基础对仍使用预处理后的图像。
         """
         self.device = device
         self.images = pairs.corpus.images.to(device)
@@ -58,6 +63,9 @@ class BatchedTrainingPairs:
         self.pair_indices = torch.tensor(pair_indices, dtype=torch.int64, device=device)
         self.labels = pairs.labels.to(device)
         self.base_count = len(pairs.pair_records)
+        self.affine_source_images = None
+        if affine_source_images is not None:
+            self.affine_source_images = affine_source_images.to(device)
         self.matrices: torch.Tensor | None = None
         if pairs.affine_copies:
             self.matrices = _prepare_affine_matrices(pairs, device)
@@ -85,7 +93,15 @@ class BatchedTrainingPairs:
             if self.matrices is not None:
                 branch_matrices = self.matrices[batch_indices].transpose(0, 1)
                 matrices = branch_matrices.reshape(-1, 2, 3)
-                distorted = warp_images(images, matrices)
+                if self.affine_source_images is None:
+                    distorted = warp_images(images, matrices)
+                else:
+                    # 复用相同的逆变换矩阵。原图仿射后，以抗混叠双线性插值缩到模型尺寸。
+                    source_images = self.affine_source_images[image_indices]
+                    warped_images = warp_images(source_images, matrices)
+                    distorted = F.interpolate(
+                        warped_images, size=images.shape[-2:], mode="bilinear", align_corners=False, antialias=True,
+                    )
                 # 直接取原始图，避免恒等网格插值造成舍入差。两组掩码分别对应孪生分支。
                 augmented = batch_indices >= self.base_count
                 augmented_images = augmented.repeat(2).reshape(-1, 1, 1, 1)

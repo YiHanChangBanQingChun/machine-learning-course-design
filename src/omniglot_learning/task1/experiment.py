@@ -13,7 +13,7 @@ from torch import nn
 
 from ..common.backbone import PAPER_STAGE_SIZES
 from ..common.config import TrainingConfig
-from ..common.data import WAYS, build_episodes, load_data, read_image
+from ..common.data import Corpus, ORIGINAL_IMAGE_SIZE, WAYS, build_episodes, load_data, read_image
 from ..common.pairs import PairDataset
 from ..common.runtime import (
     describe_data,
@@ -166,6 +166,10 @@ def checkpoint_signature(config: Config, data_description: dict) -> dict:
         signature["legacy_sgd"] = True
     if config.batched_pairs:
         signature["training_pair_batching"] = "batched_affine_v1"
+    if config.affine_before_resize:
+        # 原图变化可能被缩图抹掉，单独比对源图指纹才能可靠续训。
+        signature["affine_before_resize"] = True
+        signature["affine_source_sha256"] = data_description["affine_source_sha256"]
     if config.independent_train_pairs:
         signature["independent_train_pairs"] = True
     return signature
@@ -184,10 +188,34 @@ class Experiment:
             RuntimeError: 明确配置的加速设备不可用。
         """
         self.config = config
+        if config.affine_before_resize:
+            if not config.batched_pairs or not config.training.affine_copies:
+                raise ValueError("affine_before_resize 需要启用批量配对，并配置仿射副本")
+            if config.image_size >= ORIGINAL_IMAGE_SIZE:
+                raise ValueError("affine_before_resize 需要使用小于原图的输入尺寸")
         # 设置 PyTorch 的 CPU 算子线程数。DataLoader 的工作进程由 num_workers 单独控制。
         torch.set_num_threads(config.threads)
         self.device = select_device(config.device)
         self.checkpoint_path = config.run_dir / "checkpoint.pt"
+
+    def _load_affine_source(self, corpus: Corpus, description: dict) -> torch.Tensor | None:
+        """核对仿射原图与预处理图像的索引，并记录源图指纹。
+
+        Args:
+            corpus (Corpus): 按模型输入尺寸预处理的图像库。
+            description (dict): 当前运行的划分和数据指纹记录。
+
+        Returns:
+            torch.Tensor | None: 启用先仿射再缩图时，返回与 corpus 行顺序相同的 105×105 图像。
+        """
+        if not self.config.affine_before_resize:
+            return None
+        original, train, validation, test = load_data(self.config.data_dir, ORIGINAL_IMAGE_SIZE)
+        if original.relative_paths != corpus.relative_paths:
+            raise ValueError("仿射原图与预处理图像的路径索引不一致")
+        source_description = describe_data(original, (train, validation, test))
+        description["affine_source_sha256"] = source_description["sha256"]
+        return original.images
 
     def inspect(self) -> dict:
         """读取数据并核对划分、配对预算及固定评测协议。
@@ -198,6 +226,9 @@ class Experiment:
         config = self.config
         corpus, train, validation, test = load_data(config.data_dir, config.image_size)
         result = describe_data(corpus, (train, validation, test))
+        if config.affine_before_resize:
+            self._load_affine_source(corpus, result)
+            result["affine_before_resize"] = True
         result["architecture"] = config.architecture
         result["amp"] = config.amp
         result["train_pairs"] = config.training.train_pairs
@@ -277,6 +308,7 @@ class Experiment:
         # 训练、验证和测试划分的图像路径和像素不变，且在训练轮次之间固定。
         corpus, train, validation, test = load_data(config.data_dir, config.image_size)
         description = describe_data(corpus, (train, validation, test))
+        affine_source_images = self._load_affine_source(corpus, description)
         signature = checkpoint_signature(config, description)
         if resume:
             state = self._read_checkpoint(signature)
@@ -347,7 +379,9 @@ class Experiment:
         batched_pairs = None
         if config.batched_pairs:
             prepare_start = perf_counter()
-            batched_pairs = BatchedTrainingPairs(train_pairs, self.device)
+            batched_pairs = BatchedTrainingPairs(train_pairs, self.device, affine_source_images=affine_source_images)
+            # 批量加载器接管源图，CUDA 训练无需同时在主存保留这一份。
+            del affine_source_images
             environment["pair_batch_preparation_seconds"] = perf_counter() - prepare_start
             write_json(config.run_dir / "environment.json", environment)
         start_epoch = len(state["history"]) + 1
@@ -440,6 +474,7 @@ class Experiment:
         settings = config.training
         corpus, train, validation, test = load_data(config.data_dir, config.image_size)
         description = describe_data(corpus, (train, validation, test))
+        self._load_affine_source(corpus, description)
         signature = checkpoint_signature(config, description)
         state = self._read_checkpoint(signature)
         if not state["stop_reason"]:
@@ -537,6 +572,7 @@ class Experiment:
         config = self.config
         corpus, train, validation, test = load_data(config.data_dir, config.image_size)
         description = describe_data(corpus, (train, validation, test))
+        self._load_affine_source(corpus, description)
         signature = checkpoint_signature(config, description)
         state = self._read_checkpoint(signature)
         model = KochSiamese(config.architecture)

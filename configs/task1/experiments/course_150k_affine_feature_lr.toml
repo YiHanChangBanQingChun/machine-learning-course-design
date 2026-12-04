@@ -1,0 +1,17 @@
+# 对照 course-150k-affine。只降低 4096 维全连接特征层的初始学习率。
+data_dir = "data"
+run_dir = "runs/task1_course_150k-affine-feature-lr"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "spatial28"
+batched_pairs = true
+
+[training]
+# 保留 150,000 个基础对并添加八份副本，每轮共 1,350,000 对。
+train_pairs = 150000
+affine_copies = 8
+
+[layers.feature_layer]
+# 初始步长减半，之后仍每轮乘 0.99。其余层的初值沿用 0.01。
+learning_rate = 0.005
