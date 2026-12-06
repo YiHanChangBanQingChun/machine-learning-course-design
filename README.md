@@ -115,6 +115,38 @@ bash script/run_experiments.sh task5 --runs-dir runs/reproduction/course \
 
 已有指定基线时，下面各任务保留了只补跑部分对照的脚本。
 
+### Win11 任务 2–4 的 81×81 批量对照
+
+在 Windows PowerShell 5.1 的项目目录运行。所有组合使用 seed 42、CUDA FP16 AMP，依次执行训练、正式评估和出图。默认执行前七组，100k 三元组可单独选择。[批跑脚本](script/run_task234_paper81_win11.ps1)
+
+```powershell
+Set-Location 'D:\remote_dev\machine-learning-course-design'
+git switch codex/task1-rtx2050
+git pull --ff-only origin codex/task1-rtx2050
+$runner = '.\script\run_task234_paper81_win11.ps1'
+& $runner -List
+& $runner
+# 单独运行可选的 100k 组
+& $runner -Case task3-100k-affine
+```
+
+日志和归档写到 `runs/reproduction/task234-paper81-win11/seed-42/`。重跑同一命令会续训、补做缺失阶段，并跳过已完成阶段。`runs/` 由 Git 忽略，拉取本次更新保留已有归档。若 CUDA 环境的解释器不在默认位置，可用 `-Python` 指定。
+
+| 组合 | 每轮训练记录 | RTX 2050 估计每轮 |
+| --- | ---: | ---: |
+| `task4-one-shot` | 11,568 张 | 8–15 秒 |
+| `task4-one-shot-affine` | 104,112 张 | 55–90 秒 |
+| `task4-closed-set` | 19,476 张 | 14–30 秒 |
+| `task4-closed-set-affine` | 175,284 张 | 1.5–2.5 分钟 |
+| `task2-150k` | 150,000 对 | 2.5–4 分钟 |
+| `task2-150k-affine` | 1,350,000 对 | 20–27 分钟 |
+| `task3-75k-affine` | 675,000 个三元组 | 17–23 分钟 |
+| `task3-100k-affine`（可选） | 900,000 个三元组 | 23–30 分钟 |
+
+估计以任务 1 的 81×81、150k 加八份仿射组实测中位 1,379 秒为参照，按每轮单图编码量换算，并考虑验证和逐轮重采样。各组若训练 50 轮，默认七组约需 35–50 小时。实际轮数由验证早停决定。
+
+任务 2 的两组使用相同的共享锚图基础配对和间隔 `1.5`。任务 3 保留逐轮随机重采样及间隔 `0.5`。两种任务 4 配方各自固定，增强组只在训练集增加八份仿射副本。任务 2、3 及任务 4 方式 1 保留原 400 题 20-way 评估。任务 4 方式 2 在 6,492 张原测试图上报告 Top-1（`classification_accuracy`）和平均交叉熵（`cross_entropy`）。
+
 ### 多种子复测与配对统计
 
 在项目根目录运行批处理，按原配置补齐任务 2 的 30k／90k、任务 3 的固定随机间隔 0.2／0.5，以及任务 4 方式 1 的两档权重衰减。批处理在 Mac MPS 上依次执行训练、正式测试和制图，沿用历史 seed 42 及任务 3 的 seed 43 归档。十组新增运行和三阶段日志写入 `runs/course-seed-repeat/`。中断后可用相同命令续接已保存的检查点。

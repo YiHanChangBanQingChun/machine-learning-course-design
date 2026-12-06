@@ -1,0 +1,15 @@
+# 任务 4 在 81×81 上的无仿射对照。两种划分共用同一训练配方。
+data_dir = "data"
+run_dir = "runs/task4/paper81"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "paper81"
+embedding_dim = 128
+protocol = "one-shot"
+batched_images = true
+affine_copies = 0
+
+[training]
+# 保持报告代表组的权重衰减，可用 --protocol closed-set 切换到方式 2。
+weight_decay = 0.0005

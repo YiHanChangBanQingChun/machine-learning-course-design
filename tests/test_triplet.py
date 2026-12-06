@@ -5,7 +5,10 @@ import unittest
 
 import torch
 
+from omniglot_learning.common.batches import BatchedImageGroups
 from omniglot_learning.common.data import Corpus, Split
+from omniglot_learning.common.runtime import make_loader
+from omniglot_learning.task3.config import TripletTrainingConfig
 from omniglot_learning.task3.data import TripletDataset, sample_triplets
 from omniglot_learning.task3.model import TripletNetwork, triplet_losses
 
@@ -62,6 +65,23 @@ class TripletSamplingTests(unittest.TestCase):
         validation = Split("validation", self.split.alphabets, self.split.drawers_by_alphabet)
         with self.assertRaises(ValueError):
             TripletDataset(corpus, validation, 7, seed=42, affine_copies=1)
+
+    def test_batching_preserves_triplets_and_affines_after_resampling(self) -> None:
+        """前后两轮都保持原取样顺序、分支关系和逐图仿射种子。"""
+        rng = torch.Generator().manual_seed(42)
+        images = torch.rand(len(self.identities), 1, 81, 81, generator=rng)
+        corpus = Corpus(images, ())
+        settings = TripletTrainingConfig(batch_size=4)
+        groups = BatchedImageGroups(images, torch.device("cpu"))
+        for epoch in (1, 2):
+            seed = 42 + 2000 * epoch
+            training = TripletDataset(corpus, self.split, 7, seed=seed, affine_copies=2)
+            groups.prepare(training.image_groups(), len(training), seed)
+            scalar = make_loader(training, settings, seed, shuffle=True)
+            batched = groups.image_batches(settings, seed)
+            for actual, expected in zip(batched, scalar, strict=True):
+                for image, reference in zip(actual, expected, strict=True):
+                    torch.testing.assert_close(image, reference, rtol=1e-5, atol=2e-5)
 
 
 class TripletModelTests(unittest.TestCase):

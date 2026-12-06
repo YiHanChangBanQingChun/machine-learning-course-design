@@ -16,7 +16,11 @@ from ..common.runtime import select_device
 from .config import load_triplet_config, validate_margin
 from .experiment import TripletExperiment
 
-PROFILE_CONFIGS = {"course": "configs/task3/course.toml", "paper": "configs/task3/paper.toml"}
+PROFILE_CONFIGS = {
+    "course": "configs/task3/course.toml",
+    "paper81": "configs/task3/paper81.toml",
+    "paper": "configs/task3/paper.toml",
+}
 
 
 def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
@@ -27,7 +31,7 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     """
     parser = argparse.ArgumentParser(prog=prog, description="Omniglot 任务 3：三元组损失与最近邻识别")
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--profile", choices=PROFILE_CONFIGS, help="课程 28×28 或原尺寸 105×105，默认 course")
+    source.add_argument("--profile", choices=PROFILE_CONFIGS, help="选择 28×28、81×81 或 105×105，默认 course")
     source.add_argument("--config", type=Path, help="自定义任务 3 TOML")
     add_execution_options(parser)
     parser.add_argument("--margin", type=float, help="覆盖三元组损失的平方距离间隔，范围为 (0, 4)")

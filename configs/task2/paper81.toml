@@ -1,0 +1,16 @@
+# 任务 2 的 81×81 无仿射对照，与增强组共享基础配对和加载方式。
+data_dir = "data"
+run_dir = "runs/task2_paper81/150k"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "paper81"
+embedding_dim = 128
+margin = 1.5
+matched_train_pairs = true
+batched_pairs = true
+
+[training]
+# 同一锚图分别组成一个跨书写编号的同类对和异类对。
+train_pairs = 150000
+affine_copies = 0

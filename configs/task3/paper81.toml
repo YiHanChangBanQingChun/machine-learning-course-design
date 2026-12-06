@@ -1,0 +1,16 @@
+# 任务 3 的 81×81 高预算组。沿用报告中的逐轮重采样与间隔。
+data_dir = "data"
+run_dir = "runs/task3_paper81/75k-affine"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "paper81"
+embedding_dim = 128
+margin = 0.5
+batched_triplets = true
+
+[training]
+# 每轮重采样 75,000 个基础三元组，添加八份仿射副本后共 675,000 组。
+sampling = "epoch_random"
+train_triplets = 75000
+affine_copies = 8

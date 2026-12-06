@@ -1,0 +1,16 @@
+# 任务 2 复用 81×81 骨干，以对比损失训练并在验证集上选择距离。
+data_dir = "data"
+run_dir = "runs/task2_paper81/150k-affine"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "paper81"
+embedding_dim = 128
+margin = 1.5
+matched_train_pairs = true
+batched_pairs = true
+
+[training]
+# 150,000 个基础对加八份副本，每轮共 1,350,000 对。
+train_pairs = 150000
+affine_copies = 8

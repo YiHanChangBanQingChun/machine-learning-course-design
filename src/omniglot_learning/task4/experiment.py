@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import asdict
 from time import perf_counter
 
@@ -21,7 +22,7 @@ from ..common.runtime import (
     write_json,
 )
 from .config import ClassificationConfig
-from .data import ClassificationDataset, build_class_names, load_classification_data
+from .data import BatchedClassificationImages, ClassificationDataset, build_class_names, load_classification_data
 from .model import OmniglotClassifier
 
 DISTANCE_METRIC = "euclidean"
@@ -29,7 +30,7 @@ DISTANCE_METRIC = "euclidean"
 
 def train_epoch(
     model: OmniglotClassifier,
-    loader: DataLoader,
+    loader: Iterable[tuple[torch.Tensor, torch.Tensor]],
     optimizer: torch.optim.Optimizer,
     device: torch.device,
     scaler: torch.amp.GradScaler | None,
@@ -38,7 +39,7 @@ def train_epoch(
 
     Args:
         model (OmniglotClassifier): 接收灰度图像批次并输出类别 logits 的分类器。
-        loader (DataLoader): 返回图像及训练类别编号的 DataLoader。
+        loader (Iterable): 返回图像及训练类别编号的批次。
         optimizer (torch.optim.Optimizer): 更新编码器和分类头权重的优化器。
         device (torch.device): 模型和批次所在设备。
         scaler (torch.amp.GradScaler | None): CUDA 混合精度缩放器。FP32 训练时为 None。
@@ -164,6 +165,11 @@ def checkpoint_signature(config: ClassificationConfig, description: dict, class_
         "amp": config.amp,
         "training": asdict(config.training),
     }
+    if config.uses_batched_images:
+        signature["training_image_batching"] = "batched_affine_v1"
+    if config.affine_copies:
+        signature["affine_copies"] = config.affine_copies
+        signature["affine_geometry"] = "native_105_translation"
     return signature
 
 
@@ -238,6 +244,10 @@ class ClassificationExperiment:
         summary["num_classes"] = len(class_names)
         summary["amp"] = config.amp
         summary["run_dir"] = str(config.run_dir)
+        if config.uses_batched_images:
+            training_image_count = summary["splits"]["train"]["image_count"]
+            summary["affine_copies"] = config.affine_copies
+            summary["effective_train_images"] = training_image_count * (1 + config.affine_copies)
         if config.protocol == "one-shot":
             validation_episodes = build_episodes(validation, 16, config.seed + 2)
             test_episodes = build_episodes(test, 20, config.seed)
@@ -341,6 +351,8 @@ class ClassificationExperiment:
         torch.manual_seed(config.seed)
         model = self._build_model(len(class_names))
         model.to(self.device)
+        if config.uses_batched_images and self.device.type == "cuda":
+            model.to(memory_format=torch.channels_last)
         optimizer = self._build_optimizer(model)
         if resume:
             state = self._read_checkpoint(signature)
@@ -375,18 +387,29 @@ class ClassificationExperiment:
         write_json(config.run_dir / "labels.json", {"class_names": class_names})
 
         train_data = ClassificationDataset(corpus, train, class_names)
+        effective_train_images = len(train_data) * (1 + config.affine_copies)
         print(
             f"device={self.device} protocol={config.protocol} architecture={config.architecture} "
-            f"train_images={len(train_data)} num_classes={len(class_names)} precision={precision}",
+            f"train_images={effective_train_images} num_classes={len(class_names)} precision={precision}",
             flush=True,
         )
+        batched_images = None
+        if config.uses_batched_images:
+            preparation_start = perf_counter()
+            batched_images = BatchedClassificationImages(train_data, self.device, config.seed, config.affine_copies)
+            environment["image_batch_preparation_seconds"] = perf_counter() - preparation_start
+            write_json(config.run_dir / "environment.json", environment)
         start_epoch = len(state["history"]) + 1
         for epoch in range(start_epoch, settings.max_epochs + 1):
             epoch_start = perf_counter()
             learning_rate, momentum = self._set_schedule(optimizer, epoch)
             train_start = perf_counter()
             # 训练图像每轮均完整遍历，顺序由当前轮次的种子决定。
-            loader = self._make_training_loader(train_data, epoch)
+            if batched_images is None:
+                loader = self._make_training_loader(train_data, epoch)
+            else:
+                loader_seed = config.seed + 1000 + epoch
+                loader = batched_images.batches(settings, loader_seed)
             train_loss, train_accuracy = train_epoch(model, loader, optimizer, self.device, scaler)
             train_seconds = perf_counter() - train_start
             current, _ = self._evaluate_split(model, corpus, validation, class_names)
@@ -487,6 +510,10 @@ class ClassificationExperiment:
         metrics["training_seconds"] = sum(row["seconds"] for row in state["history"])
         metrics["decision_seconds"] = decision_seconds
         metrics["evaluation_device"] = str(self.device)
+        if config.uses_batched_images:
+            base_train_images = description["splits"]["train"]["image_count"]
+            metrics["affine_copies"] = config.affine_copies
+            metrics["effective_train_images"] = base_train_images * (1 + config.affine_copies)
         predictions = {"protocol": config.protocol, "trials": trials}
         write_json(config.run_dir / "predictions.json", predictions)
         write_json(config.run_dir / "metrics.json", metrics)

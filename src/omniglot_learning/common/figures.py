@@ -291,6 +291,13 @@ def encoder_canvas(architecture: str, projection: str, heading: str) -> tuple[Fi
             "Conv 3 × 3\n128 × 7 × 7\nPool\n128 × 3 × 3",
             "Conv 3 × 3\n256 × 3 × 3",
         ),
+        "paper81": (
+            "Image\n1 × 81 × 81",
+            "Conv 10 × 10\n64 × 72 × 72\nPool\n64 × 36 × 36",
+            "Conv 7 × 7\n128 × 30 × 30\nPool\n128 × 15 × 15",
+            "Conv 4 × 4\n128 × 12 × 12\nPool\n128 × 6 × 6",
+            "Conv 4 × 4\n256 × 3 × 3",
+        ),
         "paper105": (
             "Image\n1 × 105 × 105",
             "Conv 10 × 10\n64 × 96 × 96\nPool\n64 × 48 × 48",

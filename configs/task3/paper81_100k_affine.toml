@@ -1,0 +1,16 @@
+# 可选对照。只把基础三元组增至 100,000，使每轮编码图像数与任务 1 的大预算组一致。
+data_dir = "data"
+run_dir = "runs/task3_paper81/100k-affine"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "paper81"
+embedding_dim = 128
+margin = 0.5
+batched_triplets = true
+
+[training]
+# 每轮 900,000 个有效三元组，共 2,700,000 次单图编码输入。
+sampling = "epoch_random"
+train_triplets = 100000
+affine_copies = 8

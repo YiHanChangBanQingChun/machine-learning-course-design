@@ -1,14 +1,15 @@
 """为普通分类器构造图像与类别编号，支持讲义的两种数据划分。"""
 
+from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
 import torch
 from torch.utils.data import Dataset
 
+from ..common.batches import BatchedImageGroups
 from ..common.data import (
-    IMAGE_SIZE,
-    ORIGINAL_IMAGE_SIZE,
+    SUPPORTED_IMAGE_SIZES,
     TRAIN_DRAWERS,
     VALIDATION_DRAWERS,
     Corpus,
@@ -18,6 +19,7 @@ from ..common.data import (
     load_data,
     read_image,
 )
+from ..common.runtime import BatchSettings
 
 
 CLOSED_SET_TEST_DRAWERS = tuple(range(17, 21))
@@ -43,8 +45,8 @@ def load_classification_data(root: Path, image_size: int, protocol: str) -> tupl
         return corpus, train, validation, test
     if protocol != "closed-set":
         raise ValueError(f"未知的任务 4 评测方式：{protocol}")
-    if image_size not in (IMAGE_SIZE, ORIGINAL_IMAGE_SIZE):
-        raise ValueError(f"仅支持 {IMAGE_SIZE}×{IMAGE_SIZE} 或 {ORIGINAL_IMAGE_SIZE}×{ORIGINAL_IMAGE_SIZE}")
+    if image_size not in SUPPORTED_IMAGE_SIZES:
+        raise ValueError(f"图像边长须为 {SUPPORTED_IMAGE_SIZES} 之一")
 
     data_directory = Path(root)
     if data_directory.name != "omniglot-py":
@@ -125,6 +127,7 @@ class ClassificationDataset(Dataset):
                     labels.append(class_id)
 
         self.corpus = corpus
+        self.split_name = split.name
         self.image_indices = tuple(image_indices)
         self._labels = tuple(labels)
 
@@ -149,3 +152,35 @@ class ClassificationDataset(Dataset):
         image = self.corpus.images[image_index]
         label = self._labels[index]
         return image, label
+
+
+class BatchedClassificationImages:
+    """在训练设备上重复读取单图并保留每张图的原始字符标签。"""
+
+    def __init__(
+        self, dataset: ClassificationDataset, device: torch.device, seed: int, affine_copies: int,
+    ) -> None:
+        """缓存单图索引，以每个副本的有效索引派生固定仿射参数。
+
+        Args:
+            dataset (ClassificationDataset): 包含训练图像和对应字符标签的数据集。
+            device (torch.device): 批量读图和仿射使用的设备。
+            seed (int): 仿射种子，训练轮次之间固定。
+            affine_copies (int): 每张原始图附加的增强副本数。
+        """
+        if dataset.split_name != "train":
+            raise ValueError("批量仿射图像加载只用于分类训练集")
+        image_groups = []
+        for index in dataset.image_indices:
+            image_groups.append((index,))
+        self.labels = torch.tensor(dataset._labels, dtype=torch.int64, device=device)
+        self.groups = BatchedImageGroups(dataset.corpus.images, device)
+        count = len(dataset) * (1 + affine_copies)
+        self.groups.prepare(image_groups, count, seed)
+
+    def batches(self, settings: BatchSettings, seed: int) -> Iterator[tuple[torch.Tensor, torch.Tensor]]:
+        """按本轮的乱序种子返回批量图像及其字符标签。"""
+        for branches, base_indices in self.groups.batches(settings, seed):
+            images = branches[0]
+            labels = self.labels[base_indices]
+            yield images, labels

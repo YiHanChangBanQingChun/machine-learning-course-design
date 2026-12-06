@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import asdict
 from pathlib import Path
 from time import perf_counter
 
 import torch
-from torch.utils.data import DataLoader
 
+from ..common.batches import BatchedTrainingPairs
 from ..common.config import TrainingConfig
 from ..common.data import build_episodes, load_data
 from ..common.nearest_neighbor import DISTANCE_METRICS, evaluate_nearest_neighbors
@@ -28,7 +29,7 @@ from .model import ContrastiveSiamese, contrastive_loss
 
 def train_epoch(
     model: ContrastiveSiamese,
-    loader: DataLoader,
+    loader: Iterable[tuple[torch.Tensor, torch.Tensor, torch.Tensor]],
     optimizer: torch.optim.SGD,
     device: torch.device,
     margin: float,
@@ -38,7 +39,7 @@ def train_epoch(
 
     Args:
         model (ContrastiveSiamese): 根据图像对返回欧氏距离的网络。
-        loader (DataLoader): 当前轮次的图像对与同类标签。
+        loader (Iterable): 当前轮次的图像对与同类标签。
         optimizer (torch.optim.SGD): 已绑定编码器参数的 SGD 优化器。
         device (torch.device): 网络和训练批次使用的设备。
         margin (float): 异类对的欧氏距离间隔。
@@ -153,6 +154,10 @@ def checkpoint_signature(config: ContrastiveConfig, description: dict) -> dict:
     # 旧检查点的签名保持一致，新采样模式必须使用同模式的检查点。
     if config.train_cross_drawer_negatives:
         signature["train_cross_drawer_negatives"] = True
+    if config.matched_train_pairs:
+        signature["matched_train_pairs"] = True
+    if config.batched_pairs:
+        signature["training_pair_batching"] = "batched_affine_v1"
     if config.training.affine_copies:
         signature["affine_geometry"] = "native_105_translation"
     return signature
@@ -222,6 +227,10 @@ class ContrastiveExperiment:
         result["run_dir"] = str(config.run_dir)
         result["train_pairs"] = config.training.train_pairs
         result["train_cross_drawer_negatives"] = config.train_cross_drawer_negatives
+        if config.matched_train_pairs:
+            result["matched_train_pairs"] = True
+        if config.batched_pairs:
+            result["batched_pairs"] = True
         result["affine_copies"] = config.training.affine_copies
         result["effective_train_pairs"] = config.training.train_pairs * (1 + config.training.affine_copies)
         validation_episodes = build_episodes(validation, 16, config.seed + 2)
@@ -280,6 +289,8 @@ class ContrastiveExperiment:
         signature = checkpoint_signature(config, description)
         torch.manual_seed(config.seed)
         model = ContrastiveSiamese(config.embedding_dim, architecture=config.architecture).to(self.device)
+        if config.batched_pairs and self.device.type == "cuda":
+            model.to(memory_format=torch.channels_last)
         optimizer = torch.optim.SGD(
             model.parameters(), lr=settings.learning_rate, momentum=settings.initial_momentum,
             weight_decay=settings.weight_decay,
@@ -323,6 +334,7 @@ class ContrastiveExperiment:
         train_pairs = PairDataset(
             corpus, train, settings.train_pairs, config.seed, settings.affine_copies,
             cross_drawer_negatives=config.train_cross_drawer_negatives,
+            matched_pairs=config.matched_train_pairs,
         )
         validation_pairs = PairDataset(corpus, validation, settings.validation_pairs, config.seed + 1)
         validation_episodes = build_episodes(validation, 16, config.seed + 2)
@@ -331,12 +343,22 @@ class ContrastiveExperiment:
             f"margin={config.margin} precision={training_precision}",
             flush=True,
         )
+        batched_pairs = None
+        if config.batched_pairs:
+            preparation_start = perf_counter()
+            batched_pairs = BatchedTrainingPairs(train_pairs, self.device)
+            environment["pair_batch_preparation_seconds"] = perf_counter() - preparation_start
+            write_json(config.run_dir / "environment.json", environment)
         start_epoch = len(state["history"]) + 1
         for epoch in range(start_epoch, settings.max_epochs + 1):
             start_time = perf_counter()
             learning_rate, momentum = set_schedule(optimizer, settings, epoch)
             train_start = perf_counter()
-            train_loader = make_loader(train_pairs, settings, config.seed + 1000 + epoch, shuffle=True)
+            loader_seed = config.seed + 1000 + epoch
+            if batched_pairs is None:
+                train_loader = make_loader(train_pairs, settings, loader_seed, shuffle=True)
+            else:
+                train_loader = batched_pairs.batches(settings, loader_seed)
             train_loss = train_epoch(model, train_loader, optimizer, self.device, config.margin, scaler)
             train_seconds = perf_counter() - train_start
             model.eval()

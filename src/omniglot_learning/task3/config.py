@@ -134,6 +134,7 @@ class TripletConfig:
         margin (float): 三元组损失要求的最小平方距离差。
         training (TripletTrainingConfig): 三元组采样和 SGD 训练设置。
         amp (bool): 是否使用 CUDA FP16 混合精度训练。
+        batched_triplets (bool): 是否在训练设备上批量读取三元组和处理仿射。
     """
 
     data_dir: Path
@@ -146,6 +147,7 @@ class TripletConfig:
     embedding_dim: int = 128
     margin: float = 0.2
     amp: bool = False
+    batched_triplets: bool = False
 
     @property
     def image_size(self) -> int:
@@ -167,6 +169,9 @@ class TripletConfig:
         values["data_dir"] = str(self.data_dir)
         values["run_dir"] = str(self.run_dir)
         values["training"] = self.training.checkpoint_settings()
+        # 仅在启用新加载方式时记录该字段，旧配置继续使用原格式。
+        if not self.batched_triplets:
+            del values["batched_triplets"]
         return values
 
 
@@ -191,8 +196,8 @@ def load_triplet_config(path: Path, project_root: Path) -> TripletConfig:
     for field_name in ("data_dir", "run_dir"):
         settings[field_name] = (project_root / settings[field_name]).resolve()
     config = TripletConfig(training=training, **settings)
-    if config.architecture not in {"spatial28", "paper105"}:
-        raise ValueError("任务 3 的 architecture 需要是 spatial28 或 paper105")
+    if config.architecture not in {"spatial28", "paper81", "paper105"}:
+        raise ValueError("任务 3 的 architecture 需要是 spatial28、paper81 或 paper105")
     if config.device not in {"auto", "cpu", "mps", "cuda"}:
         raise ValueError("device 需要是 auto、cpu、mps 或 cuda")
     if type(config.seed) is not int or config.seed < 0:
@@ -203,5 +208,7 @@ def load_triplet_config(path: Path, project_root: Path) -> TripletConfig:
         raise ValueError("embedding_dim 需要是至少为 2 的整数")
     if not isinstance(config.amp, bool):
         raise ValueError("amp 需要是 true 或 false")
+    if not isinstance(config.batched_triplets, bool):
+        raise ValueError("batched_triplets 需要是 true 或 false")
     validate_margin(config.margin)
     return config

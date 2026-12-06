@@ -40,6 +40,8 @@ class ContrastiveConfig:
         training (TrainingConfig): 正负配对、仿射副本与 SGD 预算。
         amp (bool): 是否执行 CUDA FP16 混合精度训练。
         train_cross_drawer_negatives (bool): 是否只在训练时要求负对跨书写编号。
+        matched_train_pairs (bool): 训练正负对是否共享锚图与候选书写编号。
+        batched_pairs (bool): 是否在训练设备上批量读取配对并执行仿射。
     """
 
     data_dir: Path
@@ -53,6 +55,8 @@ class ContrastiveConfig:
     margin: float = 1.0
     amp: bool = False
     train_cross_drawer_negatives: bool = False
+    matched_train_pairs: bool = False
+    batched_pairs: bool = False
 
     @property
     def image_size(self) -> int:
@@ -73,6 +77,10 @@ class ContrastiveConfig:
         values = asdict(self)
         values["data_dir"] = str(self.data_dir)
         values["run_dir"] = str(self.run_dir)
+        # 保持旧预设的归档字段，只记录启用的新增选项。
+        for field in ("matched_train_pairs", "batched_pairs"):
+            if not values[field]:
+                del values[field]
         return values
 
 
@@ -94,8 +102,8 @@ def load_contrastive_config(path: Path, project_root: Path) -> ContrastiveConfig
     for field_name in ("data_dir", "run_dir"):
         settings[field_name] = (project_root / settings[field_name]).resolve()
     config = ContrastiveConfig(training=training, **settings)
-    if config.architecture not in {"spatial28", "paper105"}:
-        raise ValueError("任务 2 的 architecture 需要是 spatial28 或 paper105")
+    if config.architecture not in {"spatial28", "paper81", "paper105"}:
+        raise ValueError("任务 2 的 architecture 需要是 spatial28、paper81 或 paper105")
     if config.device not in {"auto", "cpu", "mps", "cuda"}:
         raise ValueError("device 需要是 auto、cpu、mps 或 cuda")
     if config.seed < 0 or config.threads < 1:
@@ -106,5 +114,9 @@ def load_contrastive_config(path: Path, project_root: Path) -> ContrastiveConfig
         raise ValueError("amp 需要是 true 或 false")
     if not isinstance(config.train_cross_drawer_negatives, bool):
         raise ValueError("train_cross_drawer_negatives 需要是 true 或 false")
+    if not isinstance(config.matched_train_pairs, bool) or not isinstance(config.batched_pairs, bool):
+        raise ValueError("matched_train_pairs 和 batched_pairs 需要是 true 或 false")
+    if config.matched_train_pairs and config.train_cross_drawer_negatives:
+        raise ValueError("共享锚图已经保证跨书写编号，请只启用一种配对选项")
     validate_margin(config.margin)
     return config

@@ -1,14 +1,20 @@
 """验证任务 4 的类别映射、闭集划分与普通分类网络。"""
 
 from pathlib import Path
+import random
 import unittest
 from unittest.mock import patch
 
 import torch
 from torch.nn import functional as F
 
+from omniglot_learning.common.augmentation import distort_image
 from omniglot_learning.common.data import Corpus, Split
-from omniglot_learning.task4.data import ClassificationDataset, build_class_names, load_classification_data
+from omniglot_learning.common.runtime import make_loader
+from omniglot_learning.task4.config import ClassificationTrainingConfig
+from omniglot_learning.task4.data import (
+    BatchedClassificationImages, ClassificationDataset, build_class_names, load_classification_data,
+)
 from omniglot_learning.task4.model import OmniglotClassifier
 
 
@@ -43,6 +49,30 @@ class ClassificationDataTests(unittest.TestCase):
         self.assertEqual(dataset[1][1], 1)
         with self.assertRaisesRegex(ValueError, "分类头未包含"):
             ClassificationDataset(corpus, split, ("A/character01",))
+
+    def test_affine_copies_keep_original_images_and_labels(self) -> None:
+        """两张训练图增为十八张，增强副本仍配原始标签，验证集无法启用。"""
+        rng = torch.Generator().manual_seed(42)
+        corpus = Corpus(torch.rand(2, 1, 81, 81, generator=rng), ())
+        alphabets = {"A": {"01": {1: 0}, "02": {1: 1}}}
+        drawers = {"A": (1,)}
+        split = Split("train", alphabets, drawers)
+        class_names = build_class_names(split)
+        training = ClassificationDataset(corpus, split, class_names)
+        cpu = torch.device("cpu")
+        settings = ClassificationTrainingConfig(batch_size=4)
+        batcher = BatchedClassificationImages(training, cpu, seed=42, affine_copies=8)
+        expected_indices = make_loader(range(18), settings, 43, shuffle=True)
+        for (images, labels), indices in zip(batcher.batches(settings, 43), expected_indices, strict=True):
+            for image, label, index in zip(images, labels, indices.tolist(), strict=True):
+                expected_image, expected_label = training[index % len(training)]
+                if index >= len(training):
+                    expected_image = distort_image(expected_image, random.Random(42 + index))
+                self.assertEqual(label.item(), expected_label)
+                torch.testing.assert_close(image, expected_image, rtol=1e-5, atol=2e-5)
+        validation = ClassificationDataset(corpus, Split("validation", alphabets, drawers), class_names)
+        with self.assertRaisesRegex(ValueError, "只用于分类训练集"):
+            BatchedClassificationImages(validation, cpu, seed=42, affine_copies=8)
 
     @unittest.skipUnless(
         (OMNIGLOT_ROOT / "images_background").is_dir() and (OMNIGLOT_ROOT / "images_evaluation").is_dir(),

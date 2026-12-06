@@ -17,7 +17,11 @@ from .config import PROTOCOLS, load_classification_config
 from .experiment import ClassificationExperiment
 
 
-PROFILE_CONFIGS = {"course": "configs/task4/course.toml", "paper": "configs/task4/paper.toml"}
+PROFILE_CONFIGS = {
+    "course": "configs/task4/course.toml",
+    "paper81": "configs/task4/paper81.toml",
+    "paper": "configs/task4/paper.toml",
+}
 
 
 def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
@@ -28,7 +32,7 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     """
     parser = argparse.ArgumentParser(prog=prog, description="Omniglot 任务 4：常规分类网络")
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--profile", choices=PROFILE_CONFIGS, help="课程 28×28 或原尺寸 105×105，默认 course")
+    source.add_argument("--profile", choices=PROFILE_CONFIGS, help="选择 28×28、81×81 或 105×105，默认 course")
     source.add_argument("--config", type=Path, help="自定义任务 4 TOML")
     parser.add_argument("--protocol", choices=PROTOCOLS, help="选择最近邻划分 one-shot 或类内划分 closed-set")
     add_execution_options(parser)

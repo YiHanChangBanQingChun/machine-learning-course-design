@@ -1,0 +1,15 @@
+# 仅增加训练图仿射副本。验证与测试使用各自划分中的原图。
+data_dir = "data"
+run_dir = "runs/task4/paper81-affine"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "paper81"
+embedding_dim = 128
+protocol = "one-shot"
+batched_images = true
+# 方式 1 每轮 104,112 张，方式 2 每轮 175,284 张，类别标签与基础图一致。
+affine_copies = 8
+
+[training]
+weight_decay = 0.0005

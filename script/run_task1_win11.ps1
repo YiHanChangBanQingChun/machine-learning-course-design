@@ -20,7 +20,8 @@ param(
     [switch]$List,
     [string]$FromCase,
     [switch]$Followup,
-    [switch]$Refinement
+    [switch]$Refinement,
+    [switch]$Task234Paper81
 )
 
 $ErrorActionPreference = 'Stop'
@@ -53,8 +54,8 @@ function Resolve-Python {
     return $command.Source
 }
 
-function Invoke-Task1Stage {
-    param([string[]]$StageArguments, [string]$LogPath)
+function Invoke-ExperimentStage {
+    param([string]$Task, [string[]]$StageArguments, [string]$LogPath)
 
     $log = [IO.StreamWriter]::new($LogPath, $true)
     $log.AutoFlush = $true
@@ -64,7 +65,7 @@ function Invoke-Task1Stage {
         # 记录日志的部分仍遇错即停。训练成功与否取决于 Python 的退出码。
         & {
             $ErrorActionPreference = 'Continue'
-            & $pythonExe -u -m omniglot_learning task1 @StageArguments 2>&1
+            & $pythonExe -u -m omniglot_learning $Task @StageArguments 2>&1
         } | ForEach-Object {
             $line = [string]$_
             $log.WriteLine($line)
@@ -76,7 +77,7 @@ function Invoke-Task1Stage {
         $log.Dispose()
     }
     if ($exitCode -ne 0) {
-        throw "任务 1 命令退出码为 $exitCode。检查日志 $LogPath 后可原命令重跑。"
+        throw "$Task 命令退出码为 $exitCode。检查日志 $LogPath 后可原命令重跑。"
     }
 }
 
@@ -111,20 +112,29 @@ function Clear-StageMarker {
     if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force }
 }
 
-function Invoke-Task1Job {
+function Invoke-ExperimentJob {
     param($Experiment, [string]$SeedDirectory)
 
     $jobDirectory = Join-Path $SeedDirectory $Experiment.Name
     [void][IO.Directory]::CreateDirectory($jobDirectory)
-    if ($Experiment.Config) {
-        # 自定义配置已包含配对预算，CLI 不允许再传 --variant。
-        $options = @('--config', $Experiment.Config)
+    if ($Task234Paper81) {
+        $task = $Experiment.Task
+        $options = $Experiment.Options + @('--device', 'cuda', '--amp', '--seed', "$Seed")
+        $figureStems = $Experiment.FigureStems
     }
     else {
-        $options = @('--profile', $Experiment.Profile, '--variant', $Experiment.Variant)
+        $task = 'task1'
+        if ($Experiment.Config) {
+            # 自定义配置已包含配对预算，CLI 不允许再传 --variant。
+            $options = @('--config', $Experiment.Config)
+        }
+        else {
+            $options = @('--profile', $Experiment.Profile, '--variant', $Experiment.Variant)
+        }
+        $options += @('--device', 'cuda', '--amp', '--batched-pairs', '--seed', "$Seed")
+        if ($Experiment.Independent) { $options += '--independent-train-pairs' }
+        $figureStems = @('training_curves', 'one_shot_episode', 'conv1_filters', 'siamese_architecture')
     }
-    $options += @('--device', 'cuda', '--amp', '--batched-pairs', '--seed', "$Seed")
-    if ($Experiment.Independent) { $options += '--independent-train-pairs' }
 
     # 同一批次的同名组合应使用相同参数，避免混用其他实验的检查点。
     $manifestPath = Join-Path $jobDirectory 'arguments.json'
@@ -153,7 +163,7 @@ function Invoke-Task1Job {
             $trainArguments = $options + @('--run-prefix', $runPrefix, 'train')
         }
         $trainLog = Join-Path $jobDirectory 'train.log'
-        Invoke-Task1Stage -StageArguments $trainArguments -LogPath $trainLog
+        Invoke-ExperimentStage -Task $task -StageArguments $trainArguments -LogPath $trainLog
         $runDirectory = Find-CheckpointRun $jobDirectory
         if (-not $runDirectory -or -not (Test-Outputs $runDirectory 'history.csv')) {
             throw "训练结束后找不到检查点或轮次日志。检查 $trainLog。"
@@ -167,7 +177,7 @@ function Invoke-Task1Job {
     if (-not (Test-Outputs $runDirectory ($evaluationFiles + '.evaluated'))) {
         Clear-StageMarker $runDirectory '.plotted'
         $evaluateLog = Join-Path $jobDirectory 'evaluate.log'
-        Invoke-Task1Stage -StageArguments ($runOptions + 'evaluate') -LogPath $evaluateLog
+        Invoke-ExperimentStage -Task $task -StageArguments ($runOptions + 'evaluate') -LogPath $evaluateLog
         if (-not (Test-Outputs $runDirectory $evaluationFiles)) {
             throw "评估结束后缺少指标或逐题预测。检查 $evaluateLog。"
         }
@@ -175,13 +185,13 @@ function Invoke-Task1Job {
     }
 
     $figureDirectory = Join-Path $runDirectory 'figures'
-    $figureFiles = foreach ($stem in 'training_curves', 'one_shot_episode', 'conv1_filters', 'siamese_architecture') {
+    $figureFiles = foreach ($stem in $figureStems) {
         "$stem.svg"
         "$stem.png"
     }
     if (-not (Test-Outputs $runDirectory '.plotted') -or -not (Test-Outputs $figureDirectory $figureFiles)) {
         $figureLog = Join-Path $jobDirectory 'figures.log'
-        Invoke-Task1Stage -StageArguments ($runOptions + 'figures') -LogPath $figureLog
+        Invoke-ExperimentStage -Task $task -StageArguments ($runOptions + 'figures') -LogPath $figureLog
         if (-not (Test-Outputs $figureDirectory $figureFiles)) {
             throw "出图结束后缺少图件。检查 $figureLog。"
         }
@@ -193,7 +203,16 @@ function Invoke-Task1Job {
 if ($Followup -and $Refinement) {
     throw '-Followup 和 -Refinement 只能指定其中之一。'
 }
-if ($Followup -or $Refinement) {
+if ($Task234Paper81 -and ($Followup -or $Refinement)) {
+    throw '每次只能指定一个实验批次。'
+}
+if ($Task234Paper81) {
+    $modulePath = Join-Path $PSScriptRoot 'task234_win11.psm1'
+    Import-Module -Name $modulePath -Scope Local -Force
+    $experiments = @(Get-Task234Paper81Experiments)
+    $defaultBatchDirectory = 'runs/reproduction/task234-paper81-win11'
+}
+elseif ($Followup -or $Refinement) {
     $modulePath = Join-Path $PSScriptRoot 'task1_win11_followup.psm1'
     Import-Module -Name $modulePath -Scope Local
     if ($Refinement) {
@@ -203,12 +222,6 @@ if ($Followup -or $Refinement) {
     else {
         $experiments = @(Get-Task1FollowupExperiments)
         $defaultBatchDirectory = 'runs/reproduction/task1-win11-followup'
-    }
-    if (-not $PSBoundParameters.ContainsKey('BatchDirectory')) {
-        $BatchDirectory = $defaultBatchDirectory
-    }
-    if (-not $Case -and -not $FromCase -and -not $List) {
-        $experiments = @($experiments | Where-Object { $_.RunByDefault })
     }
 }
 else {
@@ -239,6 +252,15 @@ else {
     }
 }
 
+if ($Task234Paper81 -or $Followup -or $Refinement) {
+    if (-not $PSBoundParameters.ContainsKey('BatchDirectory')) {
+        $BatchDirectory = $defaultBatchDirectory
+    }
+    if (-not $Case -and -not $FromCase -and -not $List) {
+        $experiments = @($experiments | Where-Object { $_.RunByDefault })
+    }
+}
+
 if ($Case -and $FromCase) {
     throw '-Case 和 -FromCase 只能指定其中之一。'
 }
@@ -261,7 +283,10 @@ elseif ($Case) {
     $experiments = $experiments | Where-Object { $_.Name -in $Case }
 }
 if ($List) {
-    if ($Followup -or $Refinement) {
+    if ($Task234Paper81) {
+        $experiments | Format-Table Name, RunByDefault, Task, Protocol
+    }
+    elseif ($Followup -or $Refinement) {
         $experiments | Format-Table Name, RunByDefault, Profile, Variant
     }
     else {
@@ -327,7 +352,7 @@ print(torch.cuda.get_device_name(0))
 
     Write-Host "批次目录 $seedDirectory"
     foreach ($experiment in $experiments) {
-        Invoke-Task1Job -Experiment $experiment -SeedDirectory $seedDirectory
+        Invoke-ExperimentJob -Experiment $experiment -SeedDirectory $seedDirectory
     }
 }
 finally {

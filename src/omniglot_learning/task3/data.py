@@ -97,6 +97,13 @@ class TripletDataset(Dataset):
         self.seed = seed
         self.affine_copies = affine_copies
 
+    def image_groups(self) -> list[tuple[int, int, int]]:
+        """按基础记录原顺序返回锚图、正例和负例索引，供批量加载复用。"""
+        groups = []
+        for triplet in self.triplet_records:
+            groups.append((triplet.anchor_index, triplet.positive_index, triplet.negative_index))
+        return groups
+
     def __len__(self) -> int:
         """统计原始三元组和仿射副本的总量。
 

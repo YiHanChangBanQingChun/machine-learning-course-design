@@ -67,6 +67,9 @@ def read_margin_results(run_dirs: list[Path]) -> list[dict]:
         result = read_json(run_dir / "validation.json")
         fields = ("architecture", "embedding_dim", "seed", "training", "amp")
         settings = [config[key] for key in fields]
+        # 历史默认归档可能省略采样和加载选项，按原来的关闭状态比较。
+        for field in ("matched_train_pairs", "batched_pairs"):
+            settings.append(config.get(field, False))
         settings.append(split["sha256"])
         settings.append(result["trial_count"])
         if reference is None:

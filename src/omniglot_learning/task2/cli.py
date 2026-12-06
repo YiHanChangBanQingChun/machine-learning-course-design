@@ -17,7 +17,11 @@ from ..common.nearest_neighbor import DISTANCE_METRICS
 from .config import load_contrastive_config, validate_margin
 from .experiment import ContrastiveExperiment
 
-PROFILE_CONFIGS = {"course": "configs/task2/course.toml", "paper": "configs/task2/paper.toml"}
+PROFILE_CONFIGS = {
+    "course": "configs/task2/course.toml",
+    "paper81": "configs/task2/paper81.toml",
+    "paper": "configs/task2/paper.toml",
+}
 
 
 def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
@@ -28,7 +32,7 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     """
     parser = argparse.ArgumentParser(prog=prog, description="Omniglot 任务 2：对比损失和最近邻识别")
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--profile", choices=PROFILE_CONFIGS, help="课程 28×28 或原尺寸 105×105，默认 course")
+    source.add_argument("--profile", choices=PROFILE_CONFIGS, help="选择 28×28、81×81 或 105×105，默认 course")
     source.add_argument("--config", type=Path, help="自定义任务 2 TOML")
     add_execution_options(parser)
     parser.add_argument("--margin", type=float, help="覆盖配置中的对比损失间隔 m，范围为 (0, 2)")
@@ -74,6 +78,8 @@ def main(argv: list[str] | None = None, *, prog: str | None = None) -> None:
             validate_margin(arguments.margin)
             config = replace(config, margin=arguments.margin)
         if arguments.train_cross_drawer_negatives:
+            if config.matched_train_pairs:
+                parser.error("共享锚图已经保证跨书写编号，请只启用一种配对选项")
             config = replace(config, train_cross_drawer_negatives=True)
         if arguments.amp:
             config = replace(config, amp=True)

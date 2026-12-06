@@ -92,9 +92,11 @@ class ClassificationConfig:
         embedding_dim (int): 线性分类头输入特征宽度。
         training (ClassificationTrainingConfig): 批次、早停及 SGD 设置。
         amp (bool): 是否使用 CUDA FP16 混合精度训练。
+        batched_images (bool): 训练图像和标签是否按批在设备上读取。
+        affine_copies (int): 每张训练图附加的仿射副本数，验证和测试沿用原图。
     """
 
-    supported_architectures: ClassVar[tuple[str, ...]] = ("spatial28", "paper105")
+    supported_architectures: ClassVar[tuple[str, ...]] = ("spatial28", "paper81", "paper105")
     data_dir: Path
     run_dir: Path
     seed: int
@@ -105,6 +107,14 @@ class ClassificationConfig:
     embedding_dim: int = 128
     protocol: str = "one-shot"
     amp: bool = False
+    batched_images: bool = False
+    affine_copies: int = 0
+
+    @property
+    def uses_batched_images(self) -> bool:
+        """仿射训练总是走批量路径，无增强时也可显式使用同一加载方式。"""
+        enabled = self.batched_images or self.affine_copies > 0
+        return enabled
 
     @property
     def image_size(self) -> int:
@@ -125,6 +135,10 @@ class ClassificationConfig:
         values = asdict(self)
         values["data_dir"] = str(self.data_dir)
         values["run_dir"] = str(self.run_dir)
+        # 批量无增强对照也记录零副本，历史配置保持原字段。
+        if not self.uses_batched_images:
+            del values["batched_images"]
+            del values["affine_copies"]
         return values
 
 
@@ -186,4 +200,8 @@ def build_classification_config(
         raise ValueError("embedding_dim 需要是至少为 2 的整数")
     if not isinstance(config.amp, bool):
         raise ValueError("amp 需要是 true 或 false")
+    if not isinstance(config.batched_images, bool):
+        raise ValueError("batched_images 需要是 true 或 false")
+    if type(config.affine_copies) is not int or config.affine_copies < 0:
+        raise ValueError("affine_copies 需要是非负整数")
     return config

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from time import perf_counter
 
 import torch
-from torch.utils.data import DataLoader
 
+from ..common.batches import BatchedImageGroups
 from ..common.data import Corpus, Split, build_episodes, load_data
 from ..common.nearest_neighbor import evaluate_nearest_neighbors
 from ..common.runtime import (
@@ -29,7 +30,7 @@ TRAIN_PROBE_TRIPLETS = 1000
 
 def train_epoch(
     model: TripletNetwork,
-    loader: DataLoader,
+    loader: Iterable[tuple[torch.Tensor, torch.Tensor, torch.Tensor]],
     optimizer: torch.optim.SGD,
     device: torch.device,
     margin: float,
@@ -39,7 +40,7 @@ def train_epoch(
 
     Args:
         model (TripletNetwork): 返回批次内正、负平方距离的模型。
-        loader (DataLoader): 按顺序给出锚点、正样本、负样本图像的加载器。
+        loader (Iterable): 按顺序给出锚点、正样本和负样本的批次。
         optimizer (torch.optim.SGD): 更新共享编码器参数的优化器。
         device (torch.device): 模型和训练批次所在的设备。
         margin (float): 异类平方距离应超过同类平方距离的间隔。
@@ -183,6 +184,8 @@ def checkpoint_signature(config: TripletConfig, description: dict) -> dict:
         "amp": config.amp,
         "training": config.training.checkpoint_settings(),
     }
+    if config.batched_triplets:
+        signature["training_triplet_batching"] = "batched_affine_v1"
     return signature
 
 
@@ -223,6 +226,8 @@ class TripletExperiment:
         result["validation_triplets"] = settings.validation_triplets
         result["affine_copies"] = settings.affine_copies
         result["effective_train_triplets"] = settings.train_triplets * (1 + settings.affine_copies)
+        if config.batched_triplets:
+            result["batched_triplets"] = True
         if settings.sampling != "fixed_random":
             result["sampling"] = settings.sampling
         if settings.sampling == "semi_hard":
@@ -332,6 +337,8 @@ class TripletExperiment:
         signature = checkpoint_signature(config, description)
         torch.manual_seed(config.seed)
         model = TripletNetwork(config.embedding_dim, architecture=config.architecture).to(self.device)
+        if config.batched_triplets and self.device.type == "cuda":
+            model.to(memory_format=torch.channels_last)
         optimizer = torch.optim.SGD(
             model.parameters(), lr=settings.learning_rate,
             momentum=settings.initial_momentum, weight_decay=settings.weight_decay,
@@ -376,11 +383,18 @@ class TripletExperiment:
         fixed_triplets = None
         if settings.sampling == "fixed_random":
             fixed_triplets = TripletDataset(corpus, train, settings.train_triplets, config.seed, settings.affine_copies)
+        batch_groups = None
+        if config.batched_triplets:
+            # 图像库在设备上只装一次。逐轮重采样只替换图像索引和矩阵。
+            batch_groups = BatchedImageGroups(corpus.images, self.device)
+            if fixed_triplets is not None:
+                batch_groups.prepare(fixed_triplets.image_groups(), len(fixed_triplets), fixed_triplets.seed)
         # 独立的随机探针固定到整个运行，用同一批未增强组合测量训练后的活跃程度。
         train_probe = TripletDataset(corpus, train, TRAIN_PROBE_TRIPLETS, config.seed + 3)
         validation_triplets = TripletDataset(corpus, validation, settings.validation_triplets, config.seed + 1)
         validation_episodes = build_episodes(validation, 16, config.seed + 2)
         effective_train_triplets = settings.train_triplets * (1 + settings.affine_copies)
+        train_batch_count = (effective_train_triplets + settings.batch_size - 1) // settings.batch_size
         print(
             f"device={self.device} architecture={config.architecture} train_triplets={effective_train_triplets} "
             f"margin={config.margin} precision={training_precision} sampling={settings.sampling}",
@@ -397,11 +411,17 @@ class TripletExperiment:
             if train_triplets is None:
                 sampling_start = perf_counter()
                 train_triplets, requested_count, matched_count = self._sample_epoch_triplets(corpus, train, model, epoch)
+                if batch_groups is not None:
+                    batch_groups.prepare(train_triplets.image_groups(), len(train_triplets), train_triplets.seed)
                 sampling_seconds = perf_counter() - sampling_start
 
             train_start = perf_counter()
             # 三种策略都用同一轮次种子打乱，固定随机组仍采用原来的组池和顺序。
-            loader = make_loader(train_triplets, settings, config.seed + 1000 + epoch, shuffle=True)
+            loader_seed = config.seed + 1000 + epoch
+            if batch_groups is None:
+                loader = make_loader(train_triplets, settings, loader_seed, shuffle=True)
+            else:
+                loader = batch_groups.image_batches(settings, loader_seed)
             train_loss = train_epoch(model, loader, optimizer, self.device, config.margin, scaler)
             train_seconds = perf_counter() - train_start
 
@@ -432,7 +452,7 @@ class TripletExperiment:
 
             epoch_seconds = perf_counter() - start_time
             fallback_count = requested_count - matched_count
-            cumulative_train_batches = epoch * len(loader)
+            cumulative_train_batches = epoch * train_batch_count
             history_row = {
                 "epoch": epoch,
                 "train_loss": train_loss,

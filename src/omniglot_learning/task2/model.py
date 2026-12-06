@@ -15,7 +15,7 @@ class ContrastiveSiamese(nn.Module):
 
         Args:
             embedding_dim (int): 单张图像嵌入的维数。
-            architecture (str): 编码器布局。课程版使用 spatial28，论文尺寸版使用 paper105。
+            architecture (str): 编码器布局，可取 spatial28、paper81 或 paper105。
         """
         super().__init__()
         self.backbone = KochBackbone(architecture, embedding_dim=embedding_dim)
