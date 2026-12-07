@@ -12,7 +12,7 @@ class OmniglotClassifier(nn.Module):
 
     def __init__(
         self, num_classes: int, embedding_dim: int = 128, *, architecture: str = "spatial28",
-        backbone: nn.Module | None = None,
+        backbone: nn.Module | None = None, encode_activation: bool = True,
     ) -> None:
         """构建普通分类器，分类头宽度由训练划分的类别数决定。
 
@@ -21,6 +21,7 @@ class OmniglotClassifier(nn.Module):
             embedding_dim (int): 分类头输入的特征维数。
             architecture (str): 卷积编码器布局，由输入尺寸决定。
             backbone (nn.Module | None): 可提供其他编码器。其 forward_features 应输出 (B, D)。
+            encode_activation (bool): 最近邻特征是否经过分类头之前的 ReLU。默认沿用 CNN 口径。
         """
         super().__init__()
         use_koch_backbone = backbone is None
@@ -28,6 +29,7 @@ class OmniglotClassifier(nn.Module):
             backbone = KochBackbone(architecture, embedding_dim=embedding_dim)
         self.backbone = backbone
         self.activation = nn.ReLU()
+        self.encode_activation = encode_activation
         self.classifier = nn.Linear(embedding_dim, num_classes)
         if use_koch_backbone:
             # Kaiming 初始化仅用于原 CNN。其他编码器自行初始化内部层。
@@ -59,7 +61,9 @@ class OmniglotClassifier(nn.Module):
         Returns:
             torch.Tensor: 沿特征维做 L2 归一化的 FP32 张量，形状为 (B, D)。
         """
-        features = self.forward_features(images)
+        features = self.backbone.forward_features(images)
+        if self.encode_activation:
+            features = self.activation(features)
         features = features.float()
         embeddings = F.normalize(features, p=2, dim=-1)
         return embeddings

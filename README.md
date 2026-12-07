@@ -995,6 +995,34 @@ bash script/run_vit81_optimization_mps.sh                    # 默认三组对�
 
 脚本默认使用 MPS FP32，重跑相同命令会续训未完成的组合并跳过已有完成标记的组合。也可单独运行 `kaiming`、`kaiming-affine`、`unshuffle`、`unshuffle-affine`、`stride2`、`stride2-affine`。单独核查一个布局时运行 `omniglot task-t --config configs/task-t/transformer81_unshuffle_affine.toml inspect`。批跑脚本见 [script/run_vit81_optimization_mps.sh](script/run_vit81_optimization_mps.sh)。
 
+### 方式 1 的 Transformer 分类器（Mac M5）
+
+任务 4 方式 1 按任务 1–3 的字符划分训练常规分类器，再用未见字符做 20-way 最近邻测试。这里把 81×81 ViT 的推荐布局（3×3 像素重排入口、Kaiming 初始化、逐轮随机仿射、图块平均读出）接到方式 1：分类头仍以 964 个训练字符做交叉熵训练，验证和测试改用分类头之前的 L2 归一化特征做欧氏 1-最近邻。原有 CNN 配置、快照和检查点签名保持不变，新入口独立成模块。
+
+**结构与训练。** 分类器含分类头共 **1,019,204 个参数**。输入 81×81 先做 3×3 像素重排得 27×27×9，再经 32／64／128 通道、核 3 的三层卷积压到 7×7；4 层 Transformer 编码器为 128 维、4 头、前馈宽度 512、pre-norm，对 49 个图块做等权平均并 LayerNorm，最后接 964 类线性头。[布局定义](src/omniglot_learning/task_t/model.py)。训练用 SGD（初始学习率 0.05、每轮乘 0.99、动量 0.5→0.9 经 20 轮、权重衰减 5e-4）、批大小 128、300 轮上限、耐心 40；每轮对训练图重新采样 Koch 式仿射（旋转 ±10°、剪切 ±0.3、缩放 0.8–1.2、平移至多 3.6% 边长），验证和测试使用原图。训练 11,568 张、964 类，验证 320 题，正式测试为 Lake 400 题。
+
+**特征读出。** 默认分类头前的 ReLU（与 CNN 方式 1 一致）；新增 `feature_activation = "identity"` 跳过 ReLU，直接归一化编码器输出。在同一份 ReLU 选模权重上，identity 的验证为 262/320，ReLU 为 259/320，故用 identity 重跑选模（权重轨迹相同，只有选模口径不同）。
+
+| 组合 | 最佳验证（320） | 最佳／总轮次 | 正式测试（400） | 每轮中位数／累计 |
+| --- | ---: | ---: | ---: | ---: |
+| ViT unshuffle-affine，identity 读出的重新选模 | 87.19%（279） | 79／119 | **90.00%（360）** | 7.21 秒／940.02 秒 |
+| 同结构，ReLU 读出选模 | 80.94%（259） | 38／78 | 85.75%（343） | 7.08 秒／528.10 秒 |
+| 历史 81×81 CNN＋八份仿射副本 | 70.62%（226） | 8／28 | 71.75%（287） | 59.59 秒／1,737.03 秒 |
+| 历史 28×28 CNN，权重衰减 5e-4（参照） | 76.56%（245） | 49／69 | 71.25%（285） | 1.84 秒／129.58 秒 |
+
+同一套 Lake 400 题上，identity 组相对 81×81 CNN 组转对 86 题、转错 13 题（McNemar p=2.29e-14）；10 个测试字母表全部提高，差值 +2 至 +14 题。ReLU 读出组相对 CNN 转对 79 题、转错 23 题（p=2.28e-08）。identity 相对 ReLU 转对 28 题、转错 11 题（p=0.0095，三次比较经 Holm 调整后仍低于 0.05）。验证和测试均支持 identity 读出，但它与骨干、仿射和选模口径一起变化，单次运行不足以拆分各自贡献。
+
+**运行与归档。** 新增 `omniglot-vit-one-shot` 入口与 [批跑脚本](script/run_task4_vit_mode1_mps.sh)，配置为 [one-shot_vit81_unshuffle_affine.toml](configs/task-t/one-shot_vit81_unshuffle_affine.toml)，产物写入 `runs/task4/vit81-one-shot-unshuffle-affine/one-shot_*/`。identity 主结果在 `one-shot_20261207-221300`，ReLU 对照在 `one-shot_20261207-220239`，两份归档均含 `config.json`、`history.csv`、`validation.json`、`metrics.json`、`predictions.json` 和 `figures/`。单卡 M5 上一次完整训练约 10–16 分钟。
+
+```bash
+cd /Users/yhcbqc/Developer/machine-learning-course-design
+PYTHONPATH=src python -m omniglot_learning.task_t.one_shot_cli --config configs/task-t/one-shot_vit81_unshuffle_affine.toml --device mps inspect
+bash script/run_task4_vit_mode1_mps.sh train    # 训练
+bash script/run_task4_vit_mode1_mps.sh all      # 训练 → 测试 → 出图
+```
+
+CNN 入口、配置和检查点签名未变；`OmniglotClassifier` 只新增可选的 `encode_activation` 参数，默认行为与旧路径完全一致。`feature_activation` 不进入检查点签名，因此同一份训练权重可以分别用两种读出评估；身份读出只影响验证选模和最近邻编码。全部 109 项测试通过。未完成的无仿射消融因每轮约 26 秒、预算过高而停止；仿射增强在方式 2 的 28×28 CNN 上已有 68.90%→74.74% 的独立对照。
+
 ## 任务 5 分析与讨论
 
 分析涵盖任务 1–4、困难样本挖掘与 Transformer 扩展。查看[分析正文](docs/analysis.md)、[图件与统计目录](docs/report/)和[所用运行清单](docs/report/run_inventory.csv)。

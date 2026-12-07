@@ -8,7 +8,9 @@ from typing import ClassVar
 
 from ..common.config import resolve_config_path
 from ..task4.config import ClassificationConfig, build_classification_config
-from .model import FEATURE_DIM, IMAGE_SIZE, VIT_ARCHITECTURES, vit_image_size
+from .model import (
+    FEATURE_DIM, IMAGE_SIZE, UNSHUFFLE_81_ARCHITECTURE, VIT81_ARCHITECTURES, VIT_ARCHITECTURES, vit_image_size,
+)
 
 
 RECIPES = {"translation": "augmentation", "affine": "affine", "adamw": "optimizer"}
@@ -208,6 +210,85 @@ def load_backbone_comparison_config(
         raise ValueError(f"骨干对照的 embedding_dim 需要是 {FEATURE_DIM}")
     if config.recipe_settings() and config.architecture not in VIT_ARCHITECTURES:
         raise ValueError("平移、仿射与 AdamW 实验方案需要使用 ViT 架构")
+    if config.optimizer is not None:
+        config.optimizer.validate(config.training.max_epochs)
+    return config
+
+@dataclass(frozen=True)
+class OneShotTransformerConfig(BackboneComparisonConfig):
+    """任务 4 方式 1 的 Transformer 分类器配置。
+
+    训练字符来自 30 个训练字母表（964 类），验证和测试字符属于未见字母表。
+    分类头只在训练时提供监督；评估改用分类头之前的特征做 20-way 最近邻，
+    因此协议仍是任务 4 方式 1 的「分类训练 + 特征最近邻」。
+
+    Attributes:
+        protocol (str): 固定为 one-shot。
+        architecture (str): 允许 81×81 的轻量 ViT 布局。
+    """
+
+    supported_architectures: ClassVar[tuple[str, ...]] = VIT81_ARCHITECTURES
+    architecture: str = UNSHUFFLE_81_ARCHITECTURE
+    protocol: str = "one-shot"
+    feature_activation: str = "relu"
+
+
+def load_one_shot_transformer_config(
+    path: Path, project_root: Path, *, recipe: str | None = None,
+) -> OneShotTransformerConfig:
+    """读取任务 4 方式 1 的 ViT 分类器配置。
+
+    Args:
+        path (Path): 指定 81×81 ViT 的 TOML。
+        project_root (Path): 数据和运行目录的相对路径基准。
+        recipe (str | None): 可选的独立平移、仿射或 AdamW 方案。
+
+    Returns:
+        OneShotTransformerConfig: 通过协议、编码器和训练方案校验的配置。
+
+    Raises:
+        ValueError: 使用闭集协议、CNN 布局、仿射副本批量路径或无效训练参数。
+    """
+    path = resolve_config_path(path, project_root)
+    with path.open("rb") as stream:
+        values = tomllib.load(stream)
+
+    if recipe is not None:
+        if recipe not in RECIPES:
+            raise ValueError(f"未知实验方案：{recipe}")
+        # 命名方案始终叠加到干净基线，并用独立的输出目录前缀。
+        if any(name in values for name in RECIPES.values()):
+            raise ValueError("--recipe 需要搭配未定义额外训练方案的基础配置")
+        recipe_path = project_root / "configs" / "task-t" / "recipes" / f"{recipe}.toml"
+        with recipe_path.open("rb") as stream:
+            recipe_values = tomllib.load(stream)
+        recipe_table = RECIPES[recipe]
+        if recipe_values.keys() != {recipe_table}:
+            raise ValueError(f"实验方案 TOML 需要只定义 [{recipe_table}]")
+        values.update(recipe_values)
+        run_dir = Path(values["run_dir"])
+        values["run_dir"] = run_dir.with_name(f"{run_dir.name}-{recipe}")
+
+    if "augmentation" in values:
+        values["augmentation"] = TranslationConfig(**values["augmentation"])
+    if "affine" in values:
+        affine = AffineConfig(**values["affine"])
+        affine.validate()
+        values["affine"] = affine
+    if "optimizer" in values:
+        values["optimizer"] = AdamWConfig(**values["optimizer"])
+
+    config = build_classification_config(values, project_root, config_type=OneShotTransformerConfig)
+    if config.protocol != "one-shot":
+        raise ValueError("ViT 分类器使用任务 4 方式 1，protocol 需要是 one-shot")
+    if config.feature_activation not in ("relu", "identity"):
+        raise ValueError("feature_activation 需要是 relu 或 identity")
+    if config.embedding_dim != FEATURE_DIM:
+        raise ValueError(f"ViT 分类器的 embedding_dim 需要是 {FEATURE_DIM}")
+    if config.uses_batched_images:
+        raise ValueError("方式 1 的 ViT 对照使用 [affine] 逐轮重采样，不支持 affine_copies 或 batched_images")
+    if config.augmentation is not None:
+        config.augmentation.validate(config.image_size)
     if config.optimizer is not None:
         config.optimizer.validate(config.training.max_epochs)
     return config

@@ -20,6 +20,7 @@ omniglot-learning = "omniglot_learning.task1.cli:main"
 omniglot-contrastive = "omniglot_learning.task2.cli:main"
 omniglot-triplet = "omniglot_learning.task3.cli:main"
 omniglot-classifier = "omniglot_learning.task4.cli:main"
+omniglot-vit-one-shot = "omniglot_learning.task_t.one_shot_cli:main"
 omniglot-analysis = "omniglot_learning.task5.cli:main"
 
 [tool.setuptools.packages.find]

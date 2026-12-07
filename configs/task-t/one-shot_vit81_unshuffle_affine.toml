@@ -1,0 +1,32 @@
+# 任务 4 方式 1 的 Transformer 分类器：训练字符 964 类，验证和测试用新字符最近邻。
+data_dir = "data"
+run_dir = "runs/task4/vit81-one-shot-unshuffle-affine"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "vit81_unshuffle_conv_mean_pool"
+embedding_dim = 128
+protocol = "one-shot"
+# 分类头之前的特征按 L2 归一化后做最近邻；identity 在验证上优于默认 ReLU。
+feature_activation = "identity"
+
+[training]
+batch_size = 128
+max_epochs = 300
+patience = 40
+learning_rate = 0.05
+learning_rate_decay = 0.99
+initial_momentum = 0.5
+maximum_momentum = 0.9
+momentum_ramp_epochs = 20
+weight_decay = 0.0005
+num_workers = 0
+
+# 训练图每轮重新采样一次仿射，验证和测试继续使用原图。
+[affine]
+max_rotation_degrees = 10.0
+max_shear = 0.3
+min_scale = 0.8
+max_scale = 1.2
+max_translation_fraction = 0.036
+component_probability = 0.5
