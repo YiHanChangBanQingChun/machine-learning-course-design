@@ -5,6 +5,7 @@ function New-Task234Case {
         [string]$Task,
         [string]$Config,
         [string]$Protocol,
+        [switch]$BatchValidation,
         [switch]$Optional
     )
 
@@ -20,6 +21,7 @@ function New-Task234Case {
             if ($Protocol -eq 'closed-set') { $figureStems += 'closed_set_confusions' }
         }
     }
+    if ($BatchValidation) { $figureStems += 'batch_validation' }
 
     [pscustomobject]@{
         Name = $Name
@@ -43,4 +45,12 @@ function Get-Task234Paper81Experiments {
     New-Task234Case -Name 'task3-100k-affine' -Task 'task3' -Config 'paper81_100k_affine' -Optional
 }
 
-Export-ModuleMember -Function Get-Task234Paper81Experiments
+function Get-Task23OptimizationExperiments {
+    # 先测量任务 2 的轮内峰值，再比较权重衰减和三元组预算分配。
+    New-Task234Case -Name 'task2-150k-affine-batch-validation' -Task 'task2' -Config 'paper81_affine_batch_validation' -BatchValidation
+    New-Task234Case -Name 'task2-150k-affine-wd5e4' -Task 'task2' -Config 'paper81_affine_batch_validation_wd5e4' -BatchValidation
+    New-Task234Case -Name 'task3-135k-affine4' -Task 'task3' -Config 'paper81_135k_affine4'
+    New-Task234Case -Name 'task3-100k-affine' -Task 'task3' -Config 'paper81_100k_affine' -Optional
+}
+
+Export-ModuleMember -Function Get-Task234Paper81Experiments, Get-Task23OptimizationExperiments

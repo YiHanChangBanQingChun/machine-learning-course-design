@@ -42,6 +42,7 @@ class ContrastiveConfig:
         train_cross_drawer_negatives (bool): 是否只在训练时要求负对跨书写编号。
         matched_train_pairs (bool): 训练正负对是否共享锚图与候选书写编号。
         batched_pairs (bool): 是否在训练设备上批量读取配对并执行仿射。
+        validation_interval_batches (int): 轮内验证的批次间隔，0 表示只在轮末验证。
     """
 
     data_dir: Path
@@ -57,6 +58,7 @@ class ContrastiveConfig:
     train_cross_drawer_negatives: bool = False
     matched_train_pairs: bool = False
     batched_pairs: bool = False
+    validation_interval_batches: int = 0
 
     @property
     def image_size(self) -> int:
@@ -81,6 +83,8 @@ class ContrastiveConfig:
         for field in ("matched_train_pairs", "batched_pairs"):
             if not values[field]:
                 del values[field]
+        if self.validation_interval_batches == 0:
+            del values["validation_interval_batches"]
         return values
 
 
@@ -118,5 +122,8 @@ def load_contrastive_config(path: Path, project_root: Path) -> ContrastiveConfig
         raise ValueError("matched_train_pairs 和 batched_pairs 需要是 true 或 false")
     if config.matched_train_pairs and config.train_cross_drawer_negatives:
         raise ValueError("共享锚图已经保证跨书写编号，请只启用一种配对选项")
+    interval = config.validation_interval_batches
+    if type(interval) is not int or interval < 0:
+        raise ValueError("validation_interval_batches 需要是非负整数")
     validate_margin(config.margin)
     return config

@@ -219,9 +219,9 @@ def read_json(path: Path) -> dict:
     return values
 
 
-def read_history(run_dir: Path) -> list[dict[str, str]]:
-    """读取逐轮日志，确保至少有一轮实际训练记录。"""
-    with (run_dir / "history.csv").open(encoding="utf-8", newline="") as stream:
+def read_history(run_dir: Path, filename: str = "history.csv") -> list[dict[str, str]]:
+    """读取逐轮或逐检查点日志，确保至少有一条训练记录。"""
+    with (run_dir / filename).open(encoding="utf-8", newline="") as stream:
         history = list(csv.DictReader(stream))
     if not history:
         raise ValueError(f"找不到完整训练轮次：{run_dir}")

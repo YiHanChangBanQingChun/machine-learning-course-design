@@ -21,10 +21,12 @@ param(
     [string]$FromCase,
     [switch]$Followup,
     [switch]$Refinement,
-    [switch]$Task234Paper81
+    [switch]$Task234Paper81,
+    [switch]$Task23Optimization
 )
 
 $ErrorActionPreference = 'Stop'
+$useTask234Catalog = $Task234Paper81 -or $Task23Optimization
 
 function Resolve-Python {
     param([string]$Requested)
@@ -117,7 +119,7 @@ function Invoke-ExperimentJob {
 
     $jobDirectory = Join-Path $SeedDirectory $Experiment.Name
     [void][IO.Directory]::CreateDirectory($jobDirectory)
-    if ($Task234Paper81) {
+    if ($useTask234Catalog) {
         $task = $Experiment.Task
         $options = $Experiment.Options + @('--device', 'cuda', '--amp', '--seed', "$Seed")
         $figureStems = $Experiment.FigureStems
@@ -203,14 +205,20 @@ function Invoke-ExperimentJob {
 if ($Followup -and $Refinement) {
     throw '-Followup 和 -Refinement 只能指定其中之一。'
 }
-if ($Task234Paper81 -and ($Followup -or $Refinement)) {
+if (($useTask234Catalog -and ($Followup -or $Refinement)) -or ($Task234Paper81 -and $Task23Optimization)) {
     throw '每次只能指定一个实验批次。'
 }
-if ($Task234Paper81) {
+if ($useTask234Catalog) {
     $modulePath = Join-Path $PSScriptRoot 'task234_win11.psm1'
     Import-Module -Name $modulePath -Scope Local -Force
-    $experiments = @(Get-Task234Paper81Experiments)
-    $defaultBatchDirectory = 'runs/reproduction/task234-paper81-win11'
+    if ($Task23Optimization) {
+        $experiments = @(Get-Task23OptimizationExperiments)
+        $defaultBatchDirectory = 'runs/reproduction/task23-optimization-win11'
+    }
+    else {
+        $experiments = @(Get-Task234Paper81Experiments)
+        $defaultBatchDirectory = 'runs/reproduction/task234-paper81-win11'
+    }
 }
 elseif ($Followup -or $Refinement) {
     $modulePath = Join-Path $PSScriptRoot 'task1_win11_followup.psm1'
@@ -252,7 +260,7 @@ else {
     }
 }
 
-if ($Task234Paper81 -or $Followup -or $Refinement) {
+if ($useTask234Catalog -or $Followup -or $Refinement) {
     if (-not $PSBoundParameters.ContainsKey('BatchDirectory')) {
         $BatchDirectory = $defaultBatchDirectory
     }
@@ -283,7 +291,7 @@ elseif ($Case) {
     $experiments = $experiments | Where-Object { $_.Name -in $Case }
 }
 if ($List) {
-    if ($Task234Paper81) {
+    if ($useTask234Catalog) {
         $experiments | Format-Table Name, RunByDefault, Task, Protocol
     }
     elseif ($Followup -or $Refinement) {

@@ -70,6 +70,7 @@ def read_margin_results(run_dirs: list[Path]) -> list[dict]:
         # 历史默认归档可能省略采样和加载选项，按原来的关闭状态比较。
         for field in ("matched_train_pairs", "batched_pairs"):
             settings.append(config.get(field, False))
+        settings.append(config.get("validation_interval_batches", 0))
         settings.append(split["sha256"])
         settings.append(result["trial_count"])
         if reference is None:
@@ -132,12 +133,35 @@ def render_figures(run_dir: Path, margin_runs: list[Path]) -> None:
     distance_metric = validation["distance_metric"]
     color = BLUE if distance_metric == "euclidean" else RUST
     distance_labels = dict(DISTANCES)
+    best_label = f" · {distance_labels[distance_metric]}"
+    if "best_batch" in validation:
+        best_label += f" · batch {validation['best_batch']:,}"
     with rc_context(FIGURE_STYLE):
         plot_learning_curves(
             output_dir, history, validation, "Contrastive loss",
             [("train_loss", "Training"), ("validation_loss", "Validation pairs")],
             [("validation_euclidean_accuracy", "Euclidean (L2)"), ("validation_manhattan_accuracy", "Manhattan (L1)")],
-            best_color=color, best_label=f" · {distance_labels[distance_metric]}",
+            best_color=color, best_label=best_label,
         )
         if margin_results:
             plot_margin_results(output_dir, margin_results)
+        if config.get("validation_interval_batches"):
+            plot_batch_validation(output_dir, read_history(run_dir, "batch_validation.csv"), validation)
+
+
+def plot_batch_validation(output_dir: Path, rows: list[dict[str, str]], validation: dict) -> None:
+    """用累计批次标出轮内和轮末验证，以及正式评估采用的检查点。"""
+    batches = [int(row["cumulative_train_batches"]) for row in rows]
+    figure = Figure(figsize=(7.2, 3.65), layout="constrained")
+    axis = figure.subplots()
+    for (metric, label), color in zip(DISTANCES, (BLUE, RUST), strict=True):
+        accuracies = [100 * float(row[f"validation_{metric}_accuracy"]) for row in rows]
+        axis.plot(batches, accuracies, label=label, color=color)
+    best_batch = validation["best_batch"]
+    axis.axvline(best_batch, linestyle=":", color="0.4", label=f"Selected batch {best_batch:,}")
+    axis.set_xlabel("Cumulative training batches")
+    axis.set_ylabel("Validation accuracy (%)")
+    axis.set_title("20-way validation within and at the end of each epoch", loc="left")
+    axis.legend(frameon=False)
+    finish_axis(axis)
+    save_figure(figure, output_dir, "batch_validation")

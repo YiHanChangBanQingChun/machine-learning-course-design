@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict
 from pathlib import Path
 from time import perf_counter
@@ -34,6 +34,7 @@ def train_epoch(
     device: torch.device,
     margin: float,
     scaler: torch.amp.GradScaler | None,
+    after_batch: Callable[[int], None] | None = None,
 ) -> float:
     """完成一轮配对训练，两条分支的梯度共同更新共享编码器。
 
@@ -44,6 +45,7 @@ def train_epoch(
         device (torch.device): 网络和训练批次使用的设备。
         margin (float): 异类对的欧氏距离间隔。
         scaler (GradScaler | None): CUDA 混合精度的梯度缩放器，FP32 训练时为 None。
+        after_batch (Callable | None): 完成一个批次后的回调，参数为轮内批次编号。
 
     Returns:
         float: 按图像对数量加权的平均对比损失。
@@ -51,7 +53,7 @@ def train_epoch(
     model.train()
     loss_sum = torch.zeros((), device=device)
     pair_count = 0
-    for x_1, x_2, y in loader:
+    for batch_index, (x_1, x_2, y) in enumerate(loader, start=1):
         x_1 = x_1.to(device)
         x_2 = x_2.to(device)
         y = y.to(device)
@@ -70,6 +72,8 @@ def train_epoch(
         batch_pairs = y.numel()
         loss_sum += loss.detach() * batch_pairs
         pair_count += batch_pairs
+        if after_batch is not None:
+            after_batch(batch_index)
     mean_loss = loss_sum.item() / pair_count
     return mean_loss
 
@@ -160,6 +164,8 @@ def checkpoint_signature(config: ContrastiveConfig, description: dict) -> dict:
         signature["training_pair_batching"] = "batched_affine_v1"
     if config.training.affine_copies:
         signature["affine_geometry"] = "native_105_translation"
+    if config.validation_interval_batches:
+        signature["validation_interval_batches"] = config.validation_interval_batches
     return signature
 
 
@@ -231,6 +237,8 @@ class ContrastiveExperiment:
             result["matched_train_pairs"] = True
         if config.batched_pairs:
             result["batched_pairs"] = True
+        if config.validation_interval_batches:
+            result["validation_interval_batches"] = config.validation_interval_batches
         result["affine_copies"] = config.training.affine_copies
         result["effective_train_pairs"] = config.training.train_pairs * (1 + config.training.affine_copies)
         validation_episodes = build_episodes(validation, 16, config.seed + 2)
@@ -313,6 +321,10 @@ class ContrastiveExperiment:
         config.run_dir.mkdir(parents=True, exist_ok=True)
         history_path = config.run_dir / "history.csv"
         validation_path = config.run_dir / "validation.json"
+        batch_history_path = config.run_dir / "batch_validation.csv"
+        validation_interval = config.validation_interval_batches
+        if validation_interval:
+            state.setdefault("batch_history", [])
         environment = {
             "device": str(self.device),
             "torch_version": str(torch.__version__),
@@ -325,6 +337,8 @@ class ContrastiveExperiment:
         if state["history"]:
             write_history(history_path, state["history"])
             write_json(validation_path, state["best_validation"])
+            if validation_interval:
+                write_history(batch_history_path, state["batch_history"])
         if state["stop_reason"]:
             best_epoch = state["best_validation"]["best_epoch"]
             print(f"训练已结束，最佳轮次 {best_epoch}。", flush=True)
@@ -349,22 +363,25 @@ class ContrastiveExperiment:
             batched_pairs = BatchedTrainingPairs(train_pairs, self.device)
             environment["pair_batch_preparation_seconds"] = perf_counter() - preparation_start
             write_json(config.run_dir / "environment.json", environment)
-        start_epoch = len(state["history"]) + 1
-        for epoch in range(start_epoch, settings.max_epochs + 1):
-            start_time = perf_counter()
-            learning_rate, momentum = set_schedule(optimizer, settings, epoch)
-            train_start = perf_counter()
-            loader_seed = config.seed + 1000 + epoch
-            if batched_pairs is None:
-                train_loader = make_loader(train_pairs, settings, loader_seed, shuffle=True)
-            else:
-                train_loader = batched_pairs.batches(settings, loader_seed)
-            train_loss = train_epoch(model, train_loader, optimizer, self.device, config.margin, scaler)
-            train_seconds = perf_counter() - train_start
+        batches_per_epoch = (len(train_pairs) + settings.batch_size - 1) // settings.batch_size
+
+        def record_validation(epoch: int, batch_index: int) -> dict:
+            """固定验证题选检查点，同时记下两种距离的正确数和成对损失。"""
             model.eval()
             validation_loss = evaluate_pair_loss(model, validation_pairs, settings, self.device, config.margin)
             results, _ = evaluate_nearest_neighbors(model.encode, corpus, validation_episodes, self.device)
             current = select_validation_result(results, epoch, config.margin, validation_loss)
+            if validation_interval:
+                cumulative_batches = (epoch - 1) * batches_per_epoch + batch_index
+                current["best_batch"] = cumulative_batches
+                state["batch_history"].append({
+                    "epoch": epoch,
+                    "batch_in_epoch": batch_index,
+                    "cumulative_train_batches": cumulative_batches,
+                    "validation_loss": validation_loss,
+                    "validation_euclidean_accuracy": results["euclidean"]["one_shot_accuracy"],
+                    "validation_manhattan_accuracy": results["manhattan"]["one_shot_accuracy"],
+                })
             previous = state["best_validation"]
             # 按 one-shot 验证正确数选模。并列保留较早轮次，成对损失只用于诊断。
             if previous is None or current["correct"] > previous["correct"]:
@@ -373,12 +390,48 @@ class ContrastiveExperiment:
                 for name, tensor in model.state_dict().items():
                     best_model[name] = tensor.detach().cpu().clone()
                 state["best_model"] = best_model
+            return current
+
+        start_epoch = len(state["history"]) + 1
+        for epoch in range(start_epoch, settings.max_epochs + 1):
+            start_time = perf_counter()
+            learning_rate, momentum = set_schedule(optimizer, settings, epoch)
+            intra_validation_seconds = 0.0
+
+            def validate_during_epoch(batch_index: int) -> None:
+                """轮末沿用原验证流程，避免最后一批重复验证。"""
+                nonlocal intra_validation_seconds
+                if batch_index >= batches_per_epoch or batch_index % validation_interval != 0:
+                    return
+                validation_start = perf_counter()
+                current = record_validation(epoch, batch_index)
+                model.train()
+                intra_validation_seconds += perf_counter() - validation_start
+                print(
+                    f"validation epoch={epoch:03d} batch={batch_index}/{batches_per_epoch} "
+                    f"selected={current['distance_metric']} accuracy={current['one_shot_accuracy']:.2%}",
+                    flush=True,
+                )
+
+            train_start = perf_counter()
+            loader_seed = config.seed + 1000 + epoch
+            if batched_pairs is None:
+                train_loader = make_loader(train_pairs, settings, loader_seed, shuffle=True)
+            else:
+                train_loader = batched_pairs.batches(settings, loader_seed)
+            callback = None
+            if validation_interval:
+                callback = validate_during_epoch
+            train_loss = train_epoch(model, train_loader, optimizer, self.device, config.margin, scaler, callback)
+            train_seconds = perf_counter() - train_start - intra_validation_seconds
+            current = record_validation(epoch, batches_per_epoch)
+            results = current["metrics_by_distance"]
             best = state["best_validation"]
             epoch_seconds = perf_counter() - start_time
             history_row = {
                 "epoch": epoch,
                 "train_loss": train_loss,
-                "validation_loss": validation_loss,
+                "validation_loss": current["pair_contrastive_loss"],
                 "validation_euclidean_accuracy": results["euclidean"]["one_shot_accuracy"],
                 "validation_manhattan_accuracy": results["manhattan"]["one_shot_accuracy"],
                 "learning_rate": learning_rate,
@@ -400,9 +453,11 @@ class ContrastiveExperiment:
             torch.save(state, temporary_path)
             temporary_path.replace(self.checkpoint_path)
             write_history(history_path, state["history"])
+            if validation_interval:
+                write_history(batch_history_path, state["batch_history"])
             write_json(validation_path, best)
             print(
-                f"epoch={epoch:03d} loss={train_loss:.4f} val_loss={validation_loss:.4f} "
+                f"epoch={epoch:03d} loss={train_loss:.4f} val_loss={current['pair_contrastive_loss']:.4f} "
                 f"val_L2={history_row['validation_euclidean_accuracy']:.2%} "
                 f"val_L1={history_row['validation_manhattan_accuracy']:.2%} "
                 f"best={best['one_shot_accuracy']:.2%} seconds={epoch_seconds:.1f}",
@@ -471,6 +526,8 @@ class ContrastiveExperiment:
         metrics["test_pair_contrastive_loss"] = pair_loss
         metrics["test_pairs"] = len(test_pairs)
         metrics["best_epoch"] = best["best_epoch"]
+        if "best_batch" in best:
+            metrics["best_batch"] = best["best_batch"]
         metrics["validation_one_shot_accuracy"] = best["one_shot_accuracy"]
         metrics["completed_epochs"] = len(state["history"])
         metrics["stop_reason"] = state["stop_reason"]

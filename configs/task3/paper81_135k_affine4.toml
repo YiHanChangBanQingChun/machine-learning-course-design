@@ -1,0 +1,16 @@
+# 与 75k 加八份仿射组保持相同有效三元组数，增加逐轮重采样的基础组合。
+data_dir = "data"
+run_dir = "runs/task3_paper81/135k-affine4"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "paper81"
+embedding_dim = 128
+margin = 0.5
+batched_triplets = true
+
+[training]
+# 135,000 × (1 + 4) = 675,000，每轮仍用 5,274 个批次。
+sampling = "epoch_random"
+train_triplets = 135000
+affine_copies = 4

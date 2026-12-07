@@ -1,0 +1,17 @@
+# 复跑 81×81 的高预算基线，轮内和轮末均可选择验证最优权重。
+data_dir = "data"
+run_dir = "runs/task2_paper81/150k-affine-batch-validation"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "paper81"
+embedding_dim = 128
+margin = 1.5
+matched_train_pairs = true
+batched_pairs = true
+# 每轮 10,547 批，验证三次轮内状态及轮末状态。
+validation_interval_batches = 2637
+
+[training]
+train_pairs = 150000
+affine_copies = 8
