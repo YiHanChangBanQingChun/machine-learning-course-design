@@ -1,0 +1,24 @@
+# 三次步长 2 卷积把 81 压到 11×11，保留 121 个图像 token；训练图每轴平移至多 3 像素。
+data_dir = "data"
+run_dir = "runs/task-t/transformer81_stride2"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "vit81_stride2_conv_mean_pool"
+embedding_dim = 128
+protocol = "closed-set"
+
+[training]
+batch_size = 128
+max_epochs = 300
+patience = 40
+learning_rate = 0.05
+learning_rate_decay = 0.99
+initial_momentum = 0.5
+maximum_momentum = 0.9
+momentum_ramp_epochs = 20
+weight_decay = 0.0005
+num_workers = 0
+
+[augmentation]
+max_translation_pixels = 3

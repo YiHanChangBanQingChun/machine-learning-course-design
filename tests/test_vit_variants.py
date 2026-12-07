@@ -8,6 +8,8 @@ from torch import nn
 
 from omniglot_learning.task_t.config import load_backbone_comparison_config
 from omniglot_learning.task_t.model import (
+    CONV_MEAN_POOL_81_ARCHITECTURE,
+    CONV_MEAN_POOL_81_MLP768_ARCHITECTURE,
     CONV_MEAN_POOL_ARCHITECTURE,
     CONV_MEAN_POOL_DEPTH6_ARCHITECTURE,
     CONV_MEAN_POOL_GRID14_ARCHITECTURE,
@@ -22,6 +24,25 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 class VisionTransformerVariantTests(unittest.TestCase):
+    def test_81px_stem_and_feedforward_width(self) -> None:
+        """两组将原生输入映射到同样的 49 个 token，容量组仅加宽各块的前馈层。"""
+        images = torch.randn(1, 1, 81, 81)
+        counts = []
+        for architecture, width in ((CONV_MEAN_POOL_81_ARCHITECTURE, 512), (CONV_MEAN_POOL_81_MLP768_ARCHITECTURE, 768)):
+            with self.subTest(architecture=architecture):
+                backbone = VisionTransformerBackbone(architecture)
+                model = OmniglotClassifier(num_classes=1623, backbone=backbone).eval()
+                self.assertEqual(len(backbone.layers), 4)
+                self.assertEqual(backbone.layers[0].linear1.out_features, width)
+                self.assertEqual(backbone.position_embedding.shape, (1, 50, 128))
+                with torch.no_grad():
+                    self.assertEqual(backbone.patch_projection(images).shape, (1, 128, 7, 7))
+                    self.assertEqual(model(images).shape, (1, 1623))
+                with self.assertRaises(ValueError):
+                    model(torch.randn(1, 1, 28, 28))
+                counts.append(sum(parameter.numel() for parameter in model.parameters()))
+        self.assertEqual(counts, [1051287, 1314455])
+
     def test_mean_readout_excludes_cls_and_preserves_input_sequence(self) -> None:
         """两组共用相同参数，直接核对读出前的 50 个 token 和实际归一化结果。"""
         baseline = VisionTransformerBackbone().eval()

@@ -1,0 +1,9 @@
+# 训练图每轮重新采样一次 Koch 式仿射；验证与测试继续使用原图。
+# 各分量独立以 0.5 的概率启用，平移按输入边长的 3.6% 换算，28×28 约为 1 像素。
+[affine]
+max_rotation_degrees = 10.0
+max_shear = 0.3
+min_scale = 0.8
+max_scale = 1.2
+max_translation_fraction = 0.036
+component_probability = 0.5

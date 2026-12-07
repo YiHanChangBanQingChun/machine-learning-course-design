@@ -3,16 +3,17 @@
 import json
 from pathlib import Path
 
+from collections.abc import Iterable
+
 import torch
-from torch.utils.data import DataLoader
 
 from ..common.runtime import make_loader, write_json
 from ..task4.data import ClassificationDataset
 from ..task4.experiment import ClassificationExperiment
 from ..task4.model import OmniglotClassifier
 from .config import BackboneComparisonConfig
-from .model import VIT_ARCHITECTURES, VisionTransformerBackbone, vit_layout
-from .training import TranslatedTrainingDataset, adamw_learning_rate
+from .model import VIT81_ARCHITECTURES, VIT_ARCHITECTURES, VisionTransformerBackbone, vit_feedforward_dim, vit_layout
+from .training import AffineTrainingLoader, TranslatedTrainingDataset, adamw_learning_rate
 
 
 class BackboneComparisonExperiment(ClassificationExperiment):
@@ -73,25 +74,36 @@ class BackboneComparisonExperiment(ClassificationExperiment):
             momentum = None
         return learning_rate, momentum
 
-    def _make_training_loader(self, dataset: ClassificationDataset, epoch: int) -> DataLoader:
-        """仅包装训练集，验证和测试仍读取原图
+    def _make_training_loader(
+        self, dataset: ClassificationDataset, epoch: int,
+    ) -> Iterable[tuple[torch.Tensor, torch.Tensor]]:
+        """仅包装训练集，验证和测试仍读取原图。
+
         Args:
             dataset (ClassificationDataset): 训练集。
             epoch (int): 当前训练轮次。
+
         Returns:
-            DataLoader: 训练集的批次迭代器。
+            Iterable[tuple[torch.Tensor, torch.Tensor]]: 返回已变形的图像批次和类别标签。
+
+        Raises:
+            ValueError: 仿射参数越界。
         """
         config = self.config
-        settings = config.augmentation
-        if settings is None:
-            loader = super()._make_training_loader(dataset, epoch)
-        else:
-            # 平移和打乱使用独立种子，启用平移不改变原训练图像顺序。
-            augmentation_seed = config.seed + 2000 + epoch
-            translated = TranslatedTrainingDataset(dataset, settings.max_translation_pixels, augmentation_seed)
-            shuffle_seed = config.seed + 1000 + epoch
-            loader = make_loader(translated, config.training, shuffle_seed, shuffle=True)
-        return loader
+        affine = config.affine
+        translation = config.augmentation
+        if affine is None and translation is None:
+            return super()._make_training_loader(dataset, epoch)
+        # 增强与打乱使用独立种子，启用增强不改变原训练图像顺序。
+        augmentation_seed = config.seed + 2000 + epoch
+        if affine is not None:
+            translation_pixels = 0 if translation is None else translation.max_translation_pixels
+            return AffineTrainingLoader(
+                dataset, self.device, config.training, augmentation_seed, affine, translation_pixels,
+            )
+        translated = TranslatedTrainingDataset(dataset, translation.max_translation_pixels, augmentation_seed)
+        shuffle_seed = config.seed + 1000 + epoch
+        return make_loader(translated, config.training, shuffle_seed, shuffle=True)
 
     def _checkpoint_signature(self, description: dict, class_names: tuple[str, ...]) -> dict:
         """额外校验启用的训练方案，无附加方案时兼容已有检查点。
@@ -170,5 +182,9 @@ class BackboneComparisonExperiment(ClassificationExperiment):
             summary["encoder_layers"] = num_layers
             summary["token_grid"] = [patches_per_side, patches_per_side]
             summary["image_token_count"] = patches_per_side * patches_per_side
+            if self.config.architecture in VIT81_ARCHITECTURES:
+                summary["feedforward_dim"] = vit_feedforward_dim(self.config.architecture)
+                model = self._build_model(summary["num_classes"])
+                summary["parameter_count"] = sum(parameter.numel() for parameter in model.parameters())
         summary.update(self.config.recipe_settings())
         return summary

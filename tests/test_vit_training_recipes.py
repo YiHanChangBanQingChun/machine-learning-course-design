@@ -66,9 +66,11 @@ class TrainingRecipeTests(unittest.TestCase):
             config.validate(max_epochs=5)
 
     def test_recipes_only_add_the_selected_change(self) -> None:
-        """两个方案继承同一模型和 SGD 基线字段，分别写入自己的运行前缀。"""
+        """三个方案继承同一模型和 SGD 基线字段，分别写入自己的运行前缀。"""
         baseline = load_backbone_comparison_config(BASE_PRESET, PROJECT_ROOT)
-        for recipe, field in (("translation", "augmentation"), ("adamw", "optimizer")):
+        for recipe, field in (
+            ("translation", "augmentation"), ("affine", "affine"), ("adamw", "optimizer"),
+        ):
             with self.subTest(recipe=recipe):
                 candidate = load_backbone_comparison_config(BASE_PRESET, PROJECT_ROOT, recipe=recipe)
                 expected = baseline.snapshot()
@@ -89,7 +91,7 @@ class TrainingRecipeTests(unittest.TestCase):
         original = checkpoint_signature(baseline, description, class_names)
         experiment = BackboneComparisonExperiment(baseline)
         self.assertEqual(experiment._checkpoint_signature(description, class_names), original)
-        for recipe in ("translation", "adamw"):
+        for recipe in ("translation", "affine", "adamw"):
             with self.subTest(recipe=recipe):
                 config = load_backbone_comparison_config(BASE_PRESET, PROJECT_ROOT, recipe=recipe)
                 experiment = BackboneComparisonExperiment(config)

@@ -5,7 +5,7 @@ from pathlib import Path
 from matplotlib import rc_context
 from matplotlib.figure import Figure
 
-from ..common.figures import FIGURE_STYLE, diagram_arrow, diagram_node, save_figure
+from ..common.figures import FIGURE_STYLE, diagram_arrow, diagram_node, read_json, save_figure
 from ..task4.figures import plot_architecture as plot_cnn_architecture
 from ..task4.figures import render_figures as render_classifier_figures
 from .model import (
@@ -13,12 +13,14 @@ from .model import (
     CONV_STEM_ARCHITECTURES,
     CONV_STEM_CHANNELS,
     CONV_STEM_FIRST_STRIDE,
-    FEEDFORWARD_DIM,
-    IMAGE_SIZE,
     MEAN_POOL_ARCHITECTURES,
     NUM_HEADS,
     PATCH_SIZE,
+    VIT81_ARCHITECTURES,
+    vit_feedforward_dim,
+    vit_image_size,
     vit_layout,
+    vit_stem_summary,
 )
 
 
@@ -36,7 +38,9 @@ def plot_architecture(output_dir: Path, architecture: str, embedding_dim: int) -
     num_layers, second_conv_stride, patches_per_side = vit_layout(architecture)
     patch_count = patches_per_side * patches_per_side
     projection = f"Patch projection\n{PATCH_SIZE} × {PATCH_SIZE} patches\n{patch_count} patch tokens"
-    if architecture in CONV_STEM_ARCHITECTURES:
+    if architecture in VIT81_ARCHITECTURES:
+        projection = vit_stem_summary(architecture)
+    elif architecture in CONV_STEM_ARCHITECTURES:
         strides = f"{CONV_STEM_FIRST_STRIDE}, {second_conv_stride}"
         grid = f"{patches_per_side} × {patches_per_side}"
         projection = f"2 × 3×3 conv\nStrides {strides} · {grid}\n1 → {CONV_STEM_CHANNELS} → {embedding_dim}"
@@ -45,11 +49,13 @@ def plot_architecture(output_dir: Path, architecture: str, embedding_dim: int) -
         readout = f"Mean of {patch_count} patches"
     elif architecture == CONV_SEQ_POOL_ARCHITECTURE:
         readout = f"SeqPool of {patch_count} patches"
+    image_size = vit_image_size(architecture)
+    feedforward_dim = vit_feedforward_dim(architecture)
     stages = (
-        f"Grayscale image\n1 × {IMAGE_SIZE} × {IMAGE_SIZE}",
+        f"Grayscale image\n1 × {image_size} × {image_size}",
         projection,
         f"Input sequence\n[CLS] + {patch_count} patches\n+ position vectors",
-        f"Transformer encoder\n{num_layers} blocks · {NUM_HEADS} heads\nMLP width {FEEDFORWARD_DIM}",
+        f"Transformer encoder\n{num_layers} blocks · {NUM_HEADS} heads\nMLP width {feedforward_dim}",
         f"{readout}\nLayerNorm + ReLU\n{embedding_dim} features",
     )
 
@@ -87,6 +93,6 @@ def render_figures(run_dir: Path, data_dir: Path) -> None:
         run_dir (Path): 包含模型配置、训练历史和预测的闭集运行目录。
         data_dir (Path): 用于读取闭集错分图像的 Omniglot 数据根目录。
     """
-    render_classifier_figures(
-        run_dir, data_dir, architecture_plotter=plot_architecture, image_size=IMAGE_SIZE,
-    )
+    config = read_json(run_dir / "config.json")
+    size = vit_image_size(config["architecture"])
+    render_classifier_figures(run_dir, data_dir, architecture_plotter=plot_architecture, image_size=size)

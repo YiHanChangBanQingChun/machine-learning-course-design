@@ -1,0 +1,29 @@
+# 历史 49 token 入口改用 Kaiming 初始化，并给训练图加逐轮随机仿射；验证和测试继续使用原图。
+data_dir = "data"
+run_dir = "runs/task-t/transformer81_kaiming_affine"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "vit81_conv_mean_pool_kaiming"
+embedding_dim = 128
+protocol = "closed-set"
+
+[training]
+batch_size = 128
+max_epochs = 300
+patience = 40
+learning_rate = 0.05
+learning_rate_decay = 0.99
+initial_momentum = 0.5
+maximum_momentum = 0.9
+momentum_ramp_epochs = 20
+weight_decay = 0.0005
+num_workers = 0
+
+[affine]
+max_rotation_degrees = 10.0
+max_shear = 0.3
+min_scale = 0.8
+max_scale = 1.2
+max_translation_fraction = 0.036
+component_probability = 0.5

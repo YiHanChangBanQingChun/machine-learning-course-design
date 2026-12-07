@@ -1,4 +1,4 @@
-"""读取 28×28 闭集骨干对照的配置。"""
+"""读取闭集骨干对照的配置。"""
 
 from dataclasses import asdict, dataclass
 from math import isfinite
@@ -8,10 +8,10 @@ from typing import ClassVar
 
 from ..common.config import resolve_config_path
 from ..task4.config import ClassificationConfig, build_classification_config
-from .model import FEATURE_DIM, IMAGE_SIZE, VIT_ARCHITECTURES
+from .model import FEATURE_DIM, IMAGE_SIZE, VIT_ARCHITECTURES, vit_image_size
 
 
-RECIPES = {"translation": "augmentation", "adamw": "optimizer"}
+RECIPES = {"translation": "augmentation", "affine": "affine", "adamw": "optimizer"}
 
 
 @dataclass(frozen=True)
@@ -24,11 +24,60 @@ class TranslationConfig:
 
     max_translation_pixels: int = 1
 
-    def validate(self) -> None:
+    def validate(self, image_size: int = IMAGE_SIZE) -> None:
         """检查位移范围，保留至少一行和一列原图像素。"""
         maximum = self.max_translation_pixels
-        if type(maximum) is not int or not 1 <= maximum < IMAGE_SIZE:
-            raise ValueError(f"max_translation_pixels 需要是 1 至 {IMAGE_SIZE - 1} 的整数")
+        if type(maximum) is not int or not 1 <= maximum < image_size:
+            raise ValueError(f"max_translation_pixels 需要是 1 至 {image_size - 1} 的整数")
+
+
+@dataclass(frozen=True)
+class AffineConfig:
+    """训练图随机仿射变换的范围与启用概率。
+
+    每个分量独立地以 component_probability 的概率启用，启用时在给定区间内
+    均匀抽样；缩放与平移沿用 Koch 等（2015）§3.2 的仿射参数范围，平移改按
+    输入图边长的比例给出，使 28×28 与 81×81 拥有相近的相对位移。
+
+    Attributes:
+        max_rotation_degrees (float): 旋转角的绝对值上限，单位为度。
+        max_shear (float): 两个方向剪切系数的绝对值上限。
+        min_scale (float): 两轴缩放系数的抽样下界。
+        max_scale (float): 两轴缩放系数的抽样上界。
+        max_translation_fraction (float): 两轴平移的绝对值上限，按输入图边长换算。
+        component_probability (float): 单独启用每个分量的概率。
+    """
+
+    max_rotation_degrees: float = 10.0
+    max_shear: float = 0.3
+    min_scale: float = 0.8
+    max_scale: float = 1.2
+    max_translation_fraction: float = 0.036
+    component_probability: float = 0.5
+
+    def validate(self) -> None:
+        """核对各分量的取值范围。
+
+        Raises:
+            ValueError: 任一范围越界或不是有限数值。
+        """
+        values = (
+            self.max_rotation_degrees, self.max_shear, self.min_scale, self.max_scale,
+            self.max_translation_fraction, self.component_probability,
+        )
+        for value in values:
+            if type(value) not in (int, float) or not isfinite(value):
+                raise ValueError("affine 的数值需要是有限数值")
+        if not 0 <= self.max_rotation_degrees < 180:
+            raise ValueError("affine.max_rotation_degrees 需要在 [0, 180) 内")
+        if not 0 <= self.max_shear < 1:
+            raise ValueError("affine.max_shear 需要在 [0, 1) 内")
+        if not 0 < self.min_scale <= self.max_scale:
+            raise ValueError("affine 的缩放需要满足 0 < min_scale <= max_scale")
+        if not 0 <= self.max_translation_fraction < 0.5:
+            raise ValueError("affine.max_translation_fraction 需要在 [0, 0.5) 内")
+        if not 0 <= self.component_probability <= 1:
+            raise ValueError("affine.component_probability 需要在 [0, 1] 内")
 
 
 @dataclass(frozen=True)
@@ -70,38 +119,37 @@ class BackboneComparisonConfig(ClassificationConfig):
     """保存闭集骨干配置及可选的训练增强与优化方案。
 
     Attributes:
-        augmentation (TranslationConfig | None): 可选的训练图平移参数。
+        augmentation (TranslationConfig | None): 可选的训练图整像素平移参数。
+        affine (AffineConfig | None): 可选的训练图随机仿射参数。
         optimizer (AdamWConfig | None): 可选的 AdamW 参数，省略时沿用 SGD。
     """
 
     supported_architectures: ClassVar[tuple[str, ...]] = ("spatial28", *VIT_ARCHITECTURES)
     augmentation: TranslationConfig | None = None
+    affine: AffineConfig | None = None
     optimizer: AdamWConfig | None = None
 
     @property
     def image_size(self) -> int:
-        """两个 backbone 共用课程版的图像边长。
-
-        Returns:
-            int: 课程版 28×28 输入图像的边长，单位为像素。
-        """
-        return IMAGE_SIZE
+        """按布局读取闭集原图的目标边长。"""
+        size = vit_image_size(self.architecture)
+        return size
 
     def recipe_settings(self) -> dict:
         """返回实际启用的方案，用于归档和检查点签名。"""
         values = {}
-        if self.augmentation is not None:
-            values["augmentation"] = asdict(self.augmentation)
-        if self.optimizer is not None:
-            values["optimizer"] = asdict(self.optimizer)
+        for name in RECIPES.values():
+            settings = getattr(self, name)
+            if settings is not None:
+                values[name] = asdict(settings)
         return values
 
     def snapshot(self) -> dict:
         """序列化配置，只为启用了相应方案的归档写入新增字段。"""
         values = super().snapshot()
         for key in RECIPES.values():
-            if values[key] is None:
-                del values[key]
+            if values.get(key) is None:
+                values.pop(key, None)
         return values
 
 
@@ -129,7 +177,7 @@ def load_backbone_comparison_config(
         if recipe not in RECIPES:
             raise ValueError(f"未知实验方案：{recipe}")
         # 命名方案始终叠加到干净基线，并用独立的输出目录前缀。
-        if "augmentation" in values or "optimizer" in values:
+        if "augmentation" in values or "affine" in values or "optimizer" in values:
             raise ValueError("--recipe 需要搭配未定义额外训练方案的基础配置")
         recipe_path = project_root / "configs" / "task-t" / "recipes" / f"{recipe}.toml"
         with recipe_path.open("rb") as stream:
@@ -142,8 +190,12 @@ def load_backbone_comparison_config(
 
     if "augmentation" in values:
         augmentation = TranslationConfig(**values["augmentation"])
-        augmentation.validate()
+        augmentation.validate(vit_image_size(values["architecture"]))
         values["augmentation"] = augmentation
+    if "affine" in values:
+        affine = AffineConfig(**values["affine"])
+        affine.validate()
+        values["affine"] = affine
     if "optimizer" in values:
         values["optimizer"] = AdamWConfig(**values["optimizer"])
 
@@ -153,7 +205,7 @@ def load_backbone_comparison_config(
     if config.embedding_dim != FEATURE_DIM:
         raise ValueError(f"骨干对照的 embedding_dim 需要是 {FEATURE_DIM}")
     if config.recipe_settings() and config.architecture not in VIT_ARCHITECTURES:
-        raise ValueError("平移与 AdamW 实验方案需要使用 ViT 架构")
+        raise ValueError("平移、仿射与 AdamW 实验方案需要使用 ViT 架构")
     if config.optimizer is not None:
         config.optimizer.validate(config.training.max_epochs)
     return config

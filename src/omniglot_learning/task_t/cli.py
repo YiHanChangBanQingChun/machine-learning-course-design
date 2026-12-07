@@ -31,8 +31,8 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
         argparse.ArgumentParser: 支持闭集对照配置、训练、评估和归档比较的解析器。
     """
     parser = argparse.ArgumentParser(prog=prog, description="任务 4 方式 2 的 CNN 与 ViT 对照")
-    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG, help="课程版对照 TOML，默认使用 ViT")
-    parser.add_argument("--recipe", choices=RECIPES, help="对所选 ViT 应用平移增强或 AdamW 方案")
+    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG, help="闭集骨干对照 TOML，默认使用 28×28 ViT")
+    parser.add_argument("--recipe", choices=RECIPES, help="对所选 ViT 应用平移、随机仿射或 AdamW 方案")
     add_execution_options(parser)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("inspect", help="核查输入尺寸、闭集划分和类别数")

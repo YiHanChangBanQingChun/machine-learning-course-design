@@ -19,6 +19,7 @@ usage() {
   task4            CNN 两种划分、两档权重衰减、三个种子
   task4-paper      论文尺寸 CNN 两种划分，CUDA AMP
   task-t           Transformer 结构、训练配方、深度、网格和续训对照
+  vit81 [base|mlp768|--list]  81×81 Transformer 本地对照，默认 MPS、运行两组
   experiment       同字母表 20-way 1-shot 三组扩展
   task5            用已有归档生成报告图；其余参数传给 task5 figures
 
@@ -261,11 +262,22 @@ same_alphabet() {
 
 case "${1:-}" in
     ""|-h|--help) usage; exit 0 ;;
-    report|course|task1|task1-layouts|task1-cuda|task1-paper-grid|task2|task2-paper|task3|task3-paper|task4|task4-paper|task-t|experiment|task5)
+    report|course|task1|task1-layouts|task1-cuda|task1-paper-grid|task2|task2-paper|task3|task3-paper|task4|task4-paper|task-t|vit81|experiment|task5)
         suite="$1"; shift ;;
     *) usage >&2; exit 2 ;;
 esac
-if [ "$suite" != task5 ] && [ "$#" -gt 0 ]; then
+if [ "$suite" = vit81 ]; then
+    if [ "$#" -gt 1 ]; then
+        usage >&2
+        exit 2
+    fi
+    vit_selection="${1:-all}"
+    case "$vit_selection" in
+        --list) printf '%s\n' 'base    81×81 · 7×7 token · FFN 512' 'mlp768  81×81 · 7×7 token · FFN 768'; exit 0 ;;
+        all|base|mlp768) ;;
+        *) usage >&2; exit 2 ;;
+    esac
+elif [ "$suite" != task5 ] && [ "$#" -gt 0 ]; then
     usage >&2
     exit 2
 fi
@@ -278,12 +290,22 @@ if [ "$suite" = task5 ]; then
     exit
 fi
 
-device="${OMNIGLOT_DEVICE:-auto}"
+default_device=auto
+default_batch_dir=runs/reproduction/course
+if [ "$suite" = vit81 ]; then
+    default_device=mps
+    default_batch_dir=runs/reproduction/vit81-mps
+fi
+device="${OMNIGLOT_DEVICE:-$default_device}"
 case "$device" in
     auto|cpu|mps|cuda) ;;
     *) printf '不支持的设备 %s\n' "$device" >&2; exit 2 ;;
 esac
-batch_dir="${OMNIGLOT_BATCH_DIR:-runs/reproduction/course}"
+if [ "$suite" = vit81 ]; then
+    # 先确认请求的训练设备可用，再占用新批次的归档目录。
+    "$experiment_python" -c 'import sys; from omniglot_learning.common.runtime import select_device; print(select_device(sys.argv[1]))' "$device"
+fi
+batch_dir="${OMNIGLOT_BATCH_DIR:-$default_batch_dir}"
 mkdir -p "$batch_dir"
 batch_dir="$(cd "$batch_dir" && pwd)"
 if ! mkdir "$batch_dir/.running"; then
@@ -331,5 +353,17 @@ case "$suite" in
             run_job task4 "paper-$protocol-amp" --profile paper --protocol "$protocol" --device cuda --amp
         done ;;
     task-t) transformer_course ;;
+    vit81)
+        if [ "$vit_selection" != mlp768 ]; then
+            run_job task-t base --config configs/task-t/transformer81_conv_mean_pool.toml
+            vit81_base_run="$job_run"
+        fi
+        if [ "$vit_selection" != base ]; then
+            run_job task-t mlp768 --config configs/task-t/transformer81_conv_mean_pool_mlp768.toml
+        fi
+        if [ "$vit_selection" = all ]; then
+            run_omniglot task-t --run-dir "$job_run" compare-validation --baseline-run "$vit81_base_run" \
+                | tee "$batch_dir/validation_comparison.json"
+        fi ;;
     experiment) same_alphabet ;;
 esac

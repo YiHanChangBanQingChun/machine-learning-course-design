@@ -7,12 +7,12 @@ from math import isclose, isfinite
 from pathlib import Path
 from statistics import median
 
-from .model import VIT_ARCHITECTURES
+from .model import VIT_ARCHITECTURES, vit_image_size
 
 NUM_CLASSES = 1623
 EVALUATION_IMAGE_COUNT = NUM_CLASSES * 4
 PROTOCOL = "closed-set"
-VALIDATION_CHANGES = ("architecture", "translation", "optimizer", "training_budget")
+VALIDATION_CHANGES = ("architecture", "translation", "affine", "optimizer", "training_budget")
 
 
 def _read_classification_metrics(record: dict, source: Path) -> dict:
@@ -74,8 +74,9 @@ def _read_validation(run_dir: Path, architectures: tuple[str, ...]) -> tuple[dic
         raise ValueError(f"需要任务 4 方式 2 的归档：{run_dir}")
     if config["architecture"] not in architectures:
         raise ValueError(f"归档的 backbone 应属于 {architectures}：{run_dir}")
-    if split["image_shape"] != [1, 28, 28] or split["splits"]["train"]["character_count"] != NUM_CLASSES:
-        raise ValueError(f"需要 28×28 输入和 1,623 类闭集分类：{run_dir}")
+    image_size = vit_image_size(config["architecture"])
+    if split["image_shape"] != [1, image_size, image_size] or split["splits"]["train"]["character_count"] != NUM_CLASSES:
+        raise ValueError(f"需要 {image_size}×{image_size} 输入和 1,623 类闭集分类：{run_dir}")
     if config["embedding_dim"] != 128:
         raise ValueError(f"对照使用 128 维分类特征：{run_dir}")
 
@@ -115,7 +116,7 @@ def _read_validation(run_dir: Path, architectures: tuple[str, ...]) -> tuple[dic
         "timing_conditions": timing_conditions,
     }
     # 旧归档省略训练增强和优化方案，分别表示无增强和任务 4 的 SGD。
-    for name in ("augmentation", "optimizer"):
+    for name in ("augmentation", "affine", "optimizer"):
         if name in config:
             settings[name] = config[name]
             summary[name] = config[name]
@@ -184,7 +185,7 @@ def compare_validation(baseline_run: Path, candidate_run: Path, *, change: str =
     changed_setting = change
     if change == "translation":
         changed_setting = "augmentation"
-    if change in ("translation", "optimizer") and settings.get(changed_setting) == base_settings.get(changed_setting):
+    if change in ("translation", "affine", "optimizer") and settings.get(changed_setting) == base_settings.get(changed_setting):
         raise ValueError(f"两组 ViT 的设置没有发生声明的改动：{changed_setting}")
     if change == "training_budget":
         base_max_epochs, max_epochs = _check_training_budget(base_settings, settings)

@@ -1,0 +1,25 @@
+# 迁移历史优选的卷积入口和平均读出，81×81 输入直接进入三层卷积。
+data_dir = "data"
+run_dir = "runs/task-t/transformer81_conv_mean_pool"
+seed = 42
+device = "mps"
+threads = 6
+architecture = "vit81_conv_mean_pool"
+embedding_dim = 128
+protocol = "closed-set"
+
+[training]
+batch_size = 128
+max_epochs = 300
+patience = 20
+learning_rate = 0.05
+learning_rate_decay = 0.99
+initial_momentum = 0.5
+maximum_momentum = 0.9
+momentum_ramp_epochs = 20
+weight_decay = 0.0005
+num_workers = 0
+
+# 81 上的 3 像素与 28 上的 1 像素有相近的相对位移。验证和测试继续用原图。
+[augmentation]
+max_translation_pixels = 3

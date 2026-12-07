@@ -1,0 +1,24 @@
+# 历史 49 token 入口只改初始化：三层卷积改用 Kaiming 初始化，训练图每轴平移至多 3 像素。
+data_dir = "data"
+run_dir = "runs/task-t/transformer81_kaiming"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "vit81_conv_mean_pool_kaiming"
+embedding_dim = 128
+protocol = "closed-set"
+
+[training]
+batch_size = 128
+max_epochs = 300
+patience = 40
+learning_rate = 0.05
+learning_rate_decay = 0.99
+initial_momentum = 0.5
+maximum_momentum = 0.9
+momentum_ramp_epochs = 20
+weight_decay = 0.0005
+num_workers = 0
+
+[augmentation]
+max_translation_pixels = 3

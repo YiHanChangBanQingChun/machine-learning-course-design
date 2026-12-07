@@ -94,7 +94,7 @@ omniglot task-t --help
 | `task2`、`task2-paper` | 三种子 × 三配对池 × 三间隔、跨编号负对、固定 L2 复评和原尺寸对照，另可选原尺寸 AMP 网格 |
 | `task3`、`task3-paper` | 三种子固定采样、A/B/C 两种子对照、补充间隔及原尺寸 AMP |
 | `task4`、`task4-paper` | CNN 两种划分，两档衰减与三个种子，另可选原尺寸 AMP |
-| `task-t` | ViT 十组入口、读出、训练配方、容量和延长训练对照 |
+| `task-t` | ViT 十组入口、读出、训练配方、容量、延长训练与 81×81 优化对照 |
 | `experiment` | 同字母表的三组扩展，按已锁定的四直角视图做正式测试，另存单视图诊断 |
 | `task5` | 读取已有归档，生成综合图件与统计 |
 
@@ -885,6 +885,81 @@ omniglot task-t --config configs/task-t/transformer_conv_stem.toml figures
 ```zsh
 omniglot task-t --config configs/task-t/transformer_conv_stem.toml compare
 ```
+
+#### 81×81 ViT 在 Mac M5 上批量运行
+
+历史优选是 28×28 的卷积入口、图块等权平均和训练平移组合。它在 300 轮预算下的最佳验证／正式测试分别为 **82.98%／82.27%**。两种 81×81 配置均从头训练，沿用 seed 42、批大小 128、SGD 和 300 轮上限。训练图每轴随机平移至多 3 像素，与 28×28 的 1 像素相对幅度接近。方式 2 仍按逐类 12／4／4 划分，以原图验证 Top-1 选模并报告原图测试 Top-1 和交叉熵。[28×28 历史归档](AGENTS.md#vit-容量轮次与网格对照)
+
+| 组合 | 卷积入口与 token | 编码器 | 参数量（含分类头） |
+| --- | --- | --- | ---: |
+| `base` | 81 → 27 → 14 → 7，49 个图像 token | 4 层，128 维，4 头，前馈宽度 512 | 1,051,287 |
+| `mlp768` | 同一卷积入口和 token 数 | 前馈宽度增至 768，其余同上 | 1,314,455 |
+
+两组都保留 CLS 参与注意力，最终对图像 token 等权平均。与历史 28×28 归档比较时，输入尺寸、卷积入口和像素平移范围一起变化。两组 81×81 的对照固定这些条件，只改变前馈容量。本机实测 `base` 最佳验证／正式测试为 **76.06%／75.35%**（300 轮），`mlp768` 在第 21 轮早停、最佳验证只有 4/6,492。逐轮日志与后续优化见下节。
+
+```bash
+cd /Users/yhcbqc/Developer/machine-learning-course-design
+bash script/run_vit81_mps.sh --list
+bash script/run_vit81_mps.sh         # 两组依次训练、正式测试和出图
+# 也可只运行其中一组
+bash script/run_vit81_mps.sh base
+bash script/run_vit81_mps.sh mlp768
+```
+
+默认使用 MPS FP32，产物写入 `runs/reproduction/vit81-mps/task-t/`，重跑相同命令可续训或跳过已完成的组合。两组齐全时，批次根目录还写出 `validation_comparison.json`。若当前终端的 Python 缺少依赖，可设置 `OMNIGLOT_PYTHON="$HOME/miniconda3/envs/omniglot/bin/python"` 后运行同一命令。单独核查数据和模型时，可在已安装项目的环境中用 `omniglot task-t --config configs/task-t/transformer81_conv_mean_pool.toml inspect`。[批跑脚本](script/run_vit81_mps.sh)
+
+#### 81×81 ViT 优化对照（Mac M5）
+
+2026-12-07 在 M5 上重做 81×81 ViT。上节的历史两组以 xavier 初始化从头训练，最佳验证／正式测试只有 76.06%／75.35%，远低于 28×28 的 82.98%／82.27%。逐轮日志显示历史 81×81 组到第 36 轮才离开随机水平，同结构 28×28 组第 8 轮起就开始下降训练损失；历史 81×81 组末轮训练准确率只有 93.4%，28×28 为 99.9%，更接近欠拟合而不是过拟合。两组使用同一个 4 层、128 维、49 个图像 token 的编码器，差异集中在卷积入口。
+
+**诊断对照。** 固定 seed 42、批大小 128、SGD、训练图每轴平移至多 3 像素和 15 轮预算，只更换 81×81 入口。把同一入口的卷积层从 xavier 改成 Kaiming 初始化后，第 15 轮验证从 0.06% 升到 6.81%；改用先在 3×3 块内重排像素的三层卷积入口后升到 13.19%，同轮训练损失从 7.39 降到 4.04。三次步长 2 卷积的 121 token 入口在 M5 上每轮约 38 秒，是 49 token 组的约 3 倍，仅保留为接口和成本对照。
+
+| 81×81 入口 | 第 15 轮验证 | 第 15 轮训练损失 | 单轮中位数 |
+| --- | ---: | ---: | ---: |
+| 历史三层卷积，xavier 初始化 | 0.06% | 7.393 | 8.5 秒 |
+| 同一入口，Kaiming 初始化 | 6.81% | 5.089 | 11.4 秒 |
+| 3×3 像素重排 + 三层卷积（49 token） | 13.19% | 4.041 | 13.0 秒 |
+| 三次步长 2 卷积（121 token） | 0.23%（第 7 轮） | 6.970（第 7 轮） | 38.0 秒 |
+
+**原因。** 在 xavier 初始化下，三层卷积把特征图逐级收缩，输入 128 张训练图时 token 标准差只有 0.010；28×28 组为 0.023，位置嵌入为 0.020。内容信号一开始弱于位置嵌入，编码器需要更长时间才能利用笔画信息。Kaiming 初始化把同一入口的 token 尺度回到 0.35，重排入口用保留全部输入像素的方式同时保留细节，两者都能让第 3 轮起开始拟合训练集；40 轮时重排入口配平移增强已达 74.74%，接近历史 300 轮组的最佳验证 76.06%。
+
+**新增接口。** 三个 81×81 布局沿用 4 层、128 维、4 头、前馈宽度 512 的编码器和图块等权平均读出，只改变入口与初始化；训练增强新增随机仿射。旧配置快照和检查点签名不含新字段，历史归档仍可复现和续训。
+
+| 布局 | 入口 | token | 参数量（含分类头） |
+| --- | --- | ---: | ---: |
+| [kaiming](configs/task-t/transformer81_kaiming.toml) | 历史三层卷积，改用 Kaiming 初始化 | 49 | 1,051,287 |
+| [unshuffle](configs/task-t/transformer81_unshuffle.toml) | 3×3 像素重排 + 三层卷积，81 → 27 → 14 → 7 | 49 | 1,104,215 |
+| [stride2](configs/task-t/transformer81_stride2.toml) | 三次步长 2 卷积，81 → 41 → 21 → 11 | 121 | 1,111,127 |
+
+仿射增强在每轮训练开始前为每张训练图重新采样一次 Koch 式仿射：旋转 ±10°、两轴剪切 ±0.3、缩放 0.8–1.2、平移至多输入边长的 3.6%，每个分量独立以 0.5 的概率启用。验证和测试仍读取原图。[仿射方案](configs/task-t/recipes/affine.toml) · [配置入口](src/omniglot_learning/task_t/config.py)
+
+**40 轮对照。** 同为 seed 42、批大小 128、SGD 和 40 轮预算，最佳验证正确数如下。仿射组在 kaiming 入口上比平移组多 5.56 个百分点，说明更强的位置与形变扰动在 40 轮内已经回本；重排入口配平移增强 40 轮达到 74.74%，对照的 28×28 历史组第 40 轮为 54.53%。
+
+| 入口 | 训练增强 | 第 40 轮最佳验证 | 单轮中位数 |
+| --- | --- | ---: | ---: |
+| kaiming | 平移 ±3 像素 | 68.15% | 11.5 秒 |
+| kaiming | 逐轮随机仿射 | 73.71% | 12.1 秒 |
+| unshuffle | 平移 ±3 像素 | 74.74% | 12.4 秒 |
+| unshuffle | 逐轮随机仿射 | 见下表正式结果 | 约 13 秒 |
+
+**正式结果。** 推荐组合从第 1 轮训练到 300 轮上限，按 6,492 张原图验证 Top-1 选权重，再在同批 6,492 张原图测试集上报告 Top-1 与交叉熵。
+
+| 组合 | 最佳验证 | 最佳／总轮次 | 正式测试 | 验证／测试交叉熵 | 轮时中位数／累计 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| unshuffle-affine | 待补 | 待补 | 待补 | 待补 | 待补 |
+| 历史 28×28 卷积入口 + 平移（参照） | 82.98%（5,387） | 276／296 | 82.27%（5,341） | 0.68593／0.74560 | 6.97 秒／2,190.60 秒 |
+| 历史 81×81 xavier（对照） | 76.06%（4,938） | 285／300 | 75.35%（4,892） | 0.90399／0.95055 | 8.55 秒／2,560.83 秒 |
+
+**运行。** 入口与训练配方都走既有的 `omniglot task-t`，新增内容只是三个布局、`[affine]` 表和一个批跑脚本。产物写入 `runs/reproduction/vit81-opt-mps/`，每组合保留 `run_dir.txt`、`train.log`、`evaluate.json`、`figures/` 和完成标记；全部结束后批次根目录写出 `summary.json`。
+
+```bash
+cd /Users/yhcbqc/Developer/machine-learning-course-design
+bash script/run_vit81_optimization_mps.sh --list
+bash script/run_vit81_optimization_mps.sh unshuffle-affine   # 推荐组合，约 70 分钟
+bash script/run_vit81_optimization_mps.sh                    # 默认三组对照
+```
+
+脚本默认使用 MPS FP32，重跑相同命令会续训未完成的组合并跳过已有完成标记的组合。也可单独运行 `kaiming`、`kaiming-affine`、`unshuffle`、`stride2`、`stride2-affine`。单独核查一个布局时运行 `omniglot task-t --config configs/task-t/transformer81_unshuffle_affine.toml inspect`。批跑脚本见 [script/run_vit81_optimization_mps.sh](script/run_vit81_optimization_mps.sh)。
 
 ## 任务 5 分析与讨论
 
