@@ -199,6 +199,8 @@ $runner = '.\script\run_task23_refinement_win11.ps1'
 
 归档写入 `runs/reproduction/task23-refinement-win11/seed-42/`，重跑同一命令会续训并跳过已完成阶段。可选组用 `-Case task3-100k-affine-batch-validation`、`-Case task3-margin075-batch-validation`、`-Case task3-135k-affine4` 单独运行。旧优化批次仍在跑时，先在该 PowerShell 窗口按 Ctrl+C 停止队列（已完成的整轮检查点可续训），再运行新批次，避免两批同时占用 RTX 2050。默认三组约需 20–24 小时，实际轮数由早停决定。
 
+Win11 不能直连 GitHub 时，用增量 bundle 快进：Mac 侧 `git bundle create /tmp/mlcd.bundle <旧提交>..codex/task1-rtx2050` 并 `scp` 到 Win11，Windows 侧 `git fetch D:\remote_dev\mlcd.bundle codex/task1-rtx2050` 后 `git merge --ff-only FETCH_HEAD`。2026-12-07 已用这种方式把 Win11 分支从 9c5e183 快进到 d7cb2c8，并在 Win11 上核对 `run_task23_refinement_win11.ps1 -List` 正常列出六个组合。
+
 
 ### 多种子复测与配对统计
 

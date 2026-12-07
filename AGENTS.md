@@ -304,7 +304,7 @@ seed 42、43、44 的最佳验证正确数分别变化 +6、+2、+4 题，测试
 | `task3-margin075-batch-validation`（可选） | 75k＋8、间隔 0.75、轮内验证 | 81×81 下的间隔选择 | 约 18 分钟 |
 | `task3-135k-affine4`（可选） | 135k＋4、同旧队列样本构成 | 同预算下增加基础组合 | 约 18 分钟 |
 
-任务 2 精修组为 60 轮上限、耐心 12；任务 3 精修组同样 60 轮上限、耐心 12。批跑入口为 [script/run_task23_refinement_win11.ps1](script/run_task23_refinement_win11.ps1)，默认批次目录 `runs/reproduction/task23-refinement-win11/seed-42/`，默认依次运行前三个组合。旧队列仍在运行时先停止再启动新批次，避免共享 GPU。上述精修组的正式结果待运行后回填。
+任务 2 精修组为 60 轮上限、耐心 12；任务 3 精修组同样 60 轮上限、耐心 12。批跑入口为 [script/run_task23_refinement_win11.ps1](script/run_task23_refinement_win11.ps1)，默认批次目录 `runs/reproduction/task23-refinement-win11/seed-42/`，默认依次运行前三个组合。旧队列仍在运行时先停止再启动新批次，避免共享 GPU。2026-12-07 21:00 经 SSH 用增量 bundle 把 Win11 仓库从 9c5e183 快进到 d7cb2c8（工作树干净），并在 Win11 上核对 `run_task23_refinement_win11.ps1 -List` 正常列出六个组合；当时旧批次仍停在 `task2-150k-affine-batch-validation` 的第 9–10 轮，GPU 占用 100%、显存 1.47/4.10 GiB，D 盘剩余约 50 GiB。上述精修组的正式结果待运行后回填。
 
 ## 任务 4 · 课程版两种划分
 
