@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
 在 Win11 的 CUDA 环境中顺序运行任务 1 的训练、测试和出图。

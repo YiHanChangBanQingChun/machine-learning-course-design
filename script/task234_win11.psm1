@@ -1,4 +1,4 @@
-# 各场景的配置、协议和预期图件用于校验三阶段产物。
+﻿# 各场景的配置、协议和预期图件用于校验三阶段产物。
 function New-Task234Case {
     param(
         [string]$Name,
