@@ -923,7 +923,7 @@ bash script/run_vit81_mps.sh mlp768
 
 **原因。** 在 xavier 初始化下，三层卷积把特征图逐级收缩，输入 128 张训练图时 token 标准差只有 0.010；28×28 组为 0.023，位置嵌入为 0.020。内容信号一开始弱于位置嵌入，编码器需要更长时间才能利用笔画信息。Kaiming 初始化把同一入口的 token 尺度回到 0.35，重排入口用保留全部输入像素的方式同时保留细节，两者都能让第 3 轮起开始拟合训练集；40 轮时重排入口配平移增强已达 74.74%，接近历史 300 轮组的最佳验证 76.06%。
 
-**新增接口。** 三个 81×81 布局沿用 4 层、128 维、4 头、前馈宽度 512 的编码器和图块等权平均读出，只改变入口与初始化；训练增强新增随机仿射。旧配置快照和检查点签名不含新字段，历史归档仍可复现和续训。
+**新增接口。** 三个 81×81 布局沿用 4 层、128 维、4 头、前馈宽度 512 的编码器和图块等权平均读出，并都改用 Kaiming 初始化补偿三层卷积的尺度收缩：`kaiming` 只更换初始化，`unshuffle` 与 `stride2` 同时更换入口。训练预算为 300 轮上限、早停耐心 40 轮（历史两组为 300 轮／耐心 20 轮，放宽耐心以避免延后起学被过早截断）。训练增强新增逐轮随机仿射。旧配置快照和检查点签名不含新字段，历史归档仍可复现和续训。
 
 | 布局 | 入口 | token | 参数量（含分类头） |
 | --- | --- | ---: | ---: |
@@ -933,14 +933,14 @@ bash script/run_vit81_mps.sh mlp768
 
 仿射增强在每轮训练开始前为每张训练图重新采样一次 Koch 式仿射：旋转 ±10°、两轴剪切 ±0.3、缩放 0.8–1.2、平移至多输入边长的 3.6%，每个分量独立以 0.5 的概率启用。验证和测试仍读取原图。[仿射方案](configs/task-t/recipes/affine.toml) · [配置入口](src/omniglot_learning/task_t/config.py)
 
-**40 轮对照。** 同为 seed 42、批大小 128、SGD 和 40 轮预算，最佳验证正确数如下。仿射组在 kaiming 入口上比平移组多 5.56 个百分点，说明更强的位置与形变扰动在 40 轮内已经回本；重排入口配平移增强 40 轮达到 74.74%，对照的 28×28 历史组第 40 轮为 54.53%。
+**40 轮对照。** 同为 seed 42、批大小 128、SGD 和 40 轮预算，最佳验证正确数如下。仿射组在 kaiming 入口上比平移组多 5.56 个百分点，说明更强的位置与形变扰动在 40 轮内已经回本；重排入口配平移增强 40 轮达到 74.74%，对照的 28×28 历史组第 40 轮为 54.53%。表中数据由各归档的 `validation.json` 手工汇总；`compare-validation` 的 `--change affine` 只接受除仿射外训练设置完全相同的两组归档。
 
 | 入口 | 训练增强 | 第 40 轮最佳验证 | 单轮中位数 |
 | --- | --- | ---: | ---: |
 | kaiming | 平移 ±3 像素 | 68.15% | 11.5 秒 |
 | kaiming | 逐轮随机仿射 | 73.71% | 12.1 秒 |
 | unshuffle | 平移 ±3 像素 | 74.74% | 12.4 秒 |
-| unshuffle | 逐轮随机仿射 | 见下表正式结果 | 约 13 秒 |
+| unshuffle | 逐轮随机仿射 | 74.25%（第 39 轮，取自正式运行前 40 轮）| 约 14 秒 |
 
 **正式结果。** 推荐组合从第 1 轮训练到 300 轮上限，按 6,492 张原图验证 Top-1 选权重，再在同批 6,492 张原图测试集上报告 Top-1 与交叉熵。
 
@@ -950,7 +950,7 @@ bash script/run_vit81_mps.sh mlp768
 | 历史 28×28 卷积入口 + 平移（参照） | 82.98%（5,387） | 276／296 | 82.27%（5,341） | 0.68593／0.74560 | 6.97 秒／2,190.60 秒 |
 | 历史 81×81 xavier（对照） | 76.06%（4,938） | 285／300 | 75.35%（4,892） | 0.90399／0.95055 | 8.55 秒／2,560.83 秒 |
 
-**运行。** 入口与训练配方都走既有的 `omniglot task-t`，新增内容只是三个布局、`[affine]` 表和一个批跑脚本。产物写入 `runs/reproduction/vit81-opt-mps/`，每组合保留 `run_dir.txt`、`train.log`、`evaluate.json`、`figures/` 和完成标记；全部结束后批次根目录写出 `summary.json`。
+**运行。** 入口与训练配方都走既有的 `omniglot task-t`，新增内容只是三个布局、`[affine]` 表和一个批跑脚本。产物写入 `runs/reproduction/vit81-opt-mps/`，每组合保留 `run_dir.txt`、`train.log`、`evaluate.log`、`figures.log` 和完成标记；`metrics.json`、`predictions.json` 与 `figures/` 写在该组合的训练运行目录内。全部结束后批次根目录写出 `summary.json`。
 
 ```bash
 cd /Users/yhcbqc/Developer/machine-learning-course-design
@@ -959,7 +959,7 @@ bash script/run_vit81_optimization_mps.sh unshuffle-affine   # 推荐组合，�
 bash script/run_vit81_optimization_mps.sh                    # 默认三组对照
 ```
 
-脚本默认使用 MPS FP32，重跑相同命令会续训未完成的组合并跳过已有完成标记的组合。也可单独运行 `kaiming`、`kaiming-affine`、`unshuffle`、`stride2`、`stride2-affine`。单独核查一个布局时运行 `omniglot task-t --config configs/task-t/transformer81_unshuffle_affine.toml inspect`。批跑脚本见 [script/run_vit81_optimization_mps.sh](script/run_vit81_optimization_mps.sh)。
+脚本默认使用 MPS FP32，重跑相同命令会续训未完成的组合并跳过已有完成标记的组合。也可单独运行 `kaiming`、`kaiming-affine`、`unshuffle`、`unshuffle-affine`、`stride2`、`stride2-affine`。单独核查一个布局时运行 `omniglot task-t --config configs/task-t/transformer81_unshuffle_affine.toml inspect`。批跑脚本见 [script/run_vit81_optimization_mps.sh](script/run_vit81_optimization_mps.sh)。
 
 ## 任务 5 分析与讨论
 

@@ -25,10 +25,10 @@ class TranslationConfig:
     max_translation_pixels: int = 1
 
     def validate(self, image_size: int = IMAGE_SIZE) -> None:
-        """检查位移范围，保留至少一行和一列原图像素。"""
+        """检查位移范围，保留图像内容的主体并限制边缘补零的范围。"""
         maximum = self.max_translation_pixels
-        if type(maximum) is not int or not 1 <= maximum < image_size:
-            raise ValueError(f"max_translation_pixels 需要是 1 至 {image_size - 1} 的整数")
+        if type(maximum) is not int or not 1 <= maximum < image_size // 2:
+            raise ValueError(f"max_translation_pixels 需要是 1 至 {image_size // 2 - 1} 的整数")
 
 
 @dataclass(frozen=True)
@@ -36,8 +36,9 @@ class AffineConfig:
     """训练图随机仿射变换的范围与启用概率。
 
     每个分量独立地以 component_probability 的概率启用，启用时在给定区间内
-    均匀抽样；缩放与平移沿用 Koch 等（2015）§3.2 的仿射参数范围，平移改按
-    输入图边长的比例给出，使 28×28 与 81×81 拥有相近的相对位移。
+    均匀抽样。旋转、剪切与缩放沿用 Koch 等（2015）§3.2 的仿射参数范围；平移
+    改为输入边长的比例，默认值与项目平移增强的 1 像素／28 像素相对幅度一致，
+    使 28×28 与 81×81 拥有相近的相对位移。
 
     Attributes:
         max_rotation_degrees (float): 旋转角的绝对值上限，单位为度。
@@ -189,9 +190,7 @@ def load_backbone_comparison_config(
         values["run_dir"] = run_dir.with_name(f"{run_dir.name}-{recipe}")
 
     if "augmentation" in values:
-        augmentation = TranslationConfig(**values["augmentation"])
-        augmentation.validate(vit_image_size(values["architecture"]))
-        values["augmentation"] = augmentation
+        values["augmentation"] = TranslationConfig(**values["augmentation"])
     if "affine" in values:
         affine = AffineConfig(**values["affine"])
         affine.validate()
@@ -200,6 +199,9 @@ def load_backbone_comparison_config(
         values["optimizer"] = AdamWConfig(**values["optimizer"])
 
     config = build_classification_config(values, project_root, config_type=BackboneComparisonConfig)
+    # 位移范围按最终布局的输入边长校验，缺少 architecture 时也能给出明确的方案限制错误。
+    if config.augmentation is not None:
+        config.augmentation.validate(config.image_size)
     if config.protocol != "closed-set":
         raise ValueError("骨干对照使用任务 4 方式 2，protocol 需要是 closed-set")
     if config.embedding_dim != FEATURE_DIM:

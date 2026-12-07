@@ -6,7 +6,7 @@ usage() {
     printf '%s\n' \
         '用法：bash script/run_vit81_optimization_mps.sh [--list] [组合 ...]' \
         '默认依次训练、正式测试并出图三个组合。也可只运行指定组合。' \
-        '组合：kaiming unshuffle unshuffle-affine stride2 stride2-affine' \
+        '组合：kaiming kaiming-affine unshuffle unshuffle-affine stride2 stride2-affine' \
         '产物写入 runs/reproduction/vit81-opt-mps/，可用 OMNIGLOT_BATCH_DIR 覆盖。' \
         '重跑相同命令会续训未完成的检查点并跳过已完成组合。' \
         '可通过 OMNIGLOT_PYTHON 指定 Python，OMNIGLOT_DEVICE 覆盖设备（默认 mps）。'
@@ -56,6 +56,7 @@ case "$batch_dir" in /*) ;; *) batch_dir="$project_root/$batch_dir" ;; esac
 mkdir -p "$batch_dir"
 if ! mkdir "$batch_dir/.running"; then
     printf '批次目录已有运行锁 %s\n' "$batch_dir" >&2
+    printf '若确认没有训练在运行，删除该锁目录后重试：rmdir %q\n' "$batch_dir/.running" >&2
     exit 1
 fi
 trap 'rmdir "$batch_dir/.running"' EXIT
@@ -86,22 +87,26 @@ run_case() {
     printf '\n开始组合  %s  %s\n' "$name" "$config" >&2
     run_dir=""
     if [ -s "$run_file" ]; then run_dir="$(cat "$run_file")"; fi
+    if [ -z "$run_dir" ] && [ -f "$case_dir/train.log" ]; then
+        # 训练被中断时 run_dir.txt 可能尚未写入，从已有日志恢复本组合的归档。
+        run_dir="$(sed -n 's/^run_dir=//p' "$case_dir/train.log" | tail -n 1)"
+    fi
     if [ -n "$run_dir" ] && [ -f "$run_dir/checkpoint.pt" ]; then
         printf '续训  %s -> %s\n' "$name" "$run_dir" >&2
         run_omniglot task-t --config "$config" --device "$device" --run-dir "$run_dir" train --resume \
-            2>&1 | tee "$case_dir/train.log"
+            2>&1 | tee -a "$case_dir/train.log"
     else
         rm -f "$run_file"
         run_omniglot task-t --config "$config" --device "$device" train \
-            2>&1 | tee "$case_dir/train.log"
+            2>&1 | tee -a "$case_dir/train.log"
         run_dir="$(sed -n 's/^run_dir=//p' "$case_dir/train.log" | tail -n 1)"
         if [ -z "$run_dir" ] || [ ! -s "$run_dir/validation.json" ]; then
             printf '无法确认组合 %s 的验证归档\n' "$name" >&2; return 1
         fi
-        printf '%s\n' "$run_dir" > "$run_file"
     fi
+    printf '%s\n' "$run_dir" > "$run_file"
     run_omniglot task-t --config "$config" --device "$device" --run-dir "$run_dir" evaluate \
-        2>&1 | tee "$case_dir/evaluate.json" >/dev/null
+        2>&1 | tee "$case_dir/evaluate.log" >/dev/null
     run_omniglot task-t --config "$config" --run-dir "$run_dir" figures > "$case_dir/figures.log" 2>&1
     touch "$case_dir/complete"
     printf '完成组合  %s\n' "$name" >&2
@@ -110,20 +115,21 @@ run_case() {
 for name in "${selection[@]}"; do run_case "$name"; done
 
 # 汇总各组合的最佳验证与正式测试指标，便于直接比较。
-"$experiment_python" - "$batch_dir" "${selection[@]}" <<'PY'
+"$experiment_python" - "$batch_dir" <<'PY'
 import json
 from pathlib import Path
 import sys
 
 batch_dir = Path(sys.argv[1])
 records = []
-for name in sys.argv[2:]:
-    case_dir = batch_dir / name
-    run_file = case_dir / 'run_dir.txt'
-    if not run_file.is_file():
-        continue
+# 扫描批次目录内所有已登记归档，单跑一组时也保留此前组合的汇总。
+for run_file in sorted(batch_dir.glob('*/run_dir.txt')):
+    name = run_file.parent.name
     run_dir = Path(run_file.read_text(encoding='utf-8').strip())
-    validation = json.loads((run_dir / 'validation.json').read_text(encoding='utf-8'))
+    validation_path = run_dir / 'validation.json'
+    if not validation_path.is_file():
+        continue
+    validation = json.loads(validation_path.read_text(encoding='utf-8'))
     metrics_path = run_dir / 'metrics.json'
     metrics = json.loads(metrics_path.read_text(encoding='utf-8')) if metrics_path.is_file() else {}
     config = json.loads((run_dir / 'config.json').read_text(encoding='utf-8'))

@@ -130,6 +130,8 @@ class AffineTrainingLoader:
         seed: int,
         affine: AffineConfig,
         translation_pixels: int = 0,
+        *,
+        shuffle_seed: int | None = None,
     ) -> None:
         """缓存训练图索引并检查增强只作用于训练划分。
 
@@ -137,9 +139,10 @@ class AffineTrainingLoader:
             dataset (ClassificationDataset): 提供训练图像与类别的数据集。
             device (torch.device): 仿射计算所用设备。
             settings (BatchSettings): 提供批大小的训练配置。
-            seed (int): 本轮仿射与打乱的随机种子。
+            seed (int): 本轮仿射参数与整像素平移的随机种子。
             affine (AffineConfig): 随机仿射的范围与启用概率。
             translation_pixels (int): 仿射之后再做整像素平移的上限。
+            shuffle_seed (int | None): 本轮批次顺序的种子，省略时沿用 seed。
 
         Raises:
             ValueError: 数据集不是训练划分，或平移上限超出有效范围。
@@ -155,6 +158,8 @@ class AffineTrainingLoader:
         self.device = device
         self.batch_size = settings.batch_size
         self.seed = seed
+        # 打乱顺序与仿射采样分开，换用增强方式时不改变训练图像的批次顺序。
+        self.shuffle_seed = seed if shuffle_seed is None else shuffle_seed
         self.affine = affine
         self.translation_pixels = translation_pixels
         self.image_size = image_size
@@ -179,7 +184,7 @@ class AffineTrainingLoader:
     def __iter__(self) -> Iterator[tuple[torch.Tensor, torch.Tensor]]:
         """按本轮种子打乱并返回变形后的图像批次和类别标签。"""
         generator = torch.Generator()
-        generator.manual_seed(self.seed)
+        generator.manual_seed(self.shuffle_seed)
         order = torch.randperm(self.count, generator=generator)
         matrices = inverse_affine_matrices(
             sample_affine_components(self.count, self.seed, self.affine, self.image_size)

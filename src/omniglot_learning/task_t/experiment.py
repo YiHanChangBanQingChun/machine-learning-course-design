@@ -94,15 +94,16 @@ class BackboneComparisonExperiment(ClassificationExperiment):
         translation = config.augmentation
         if affine is None and translation is None:
             return super()._make_training_loader(dataset, epoch)
-        # 增强与打乱使用独立种子，启用增强不改变原训练图像顺序。
+        # 变换参数与批次顺序使用独立种子，换用不同的训练增强不改变每轮的图像顺序。
         augmentation_seed = config.seed + 2000 + epoch
+        shuffle_seed = config.seed + 1000 + epoch
         if affine is not None:
             translation_pixels = 0 if translation is None else translation.max_translation_pixels
             return AffineTrainingLoader(
                 dataset, self.device, config.training, augmentation_seed, affine, translation_pixels,
+                shuffle_seed=shuffle_seed,
             )
         translated = TranslatedTrainingDataset(dataset, translation.max_translation_pixels, augmentation_seed)
-        shuffle_seed = config.seed + 1000 + epoch
         return make_loader(translated, config.training, shuffle_seed, shuffle=True)
 
     def _checkpoint_signature(self, description: dict, class_names: tuple[str, ...]) -> dict:

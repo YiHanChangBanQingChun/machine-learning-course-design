@@ -178,12 +178,13 @@ def vit_stem_summary(architecture: str) -> str:
         sides.append(
             (sides[-1] + 2 * stem_layer.padding - stem_layer.kernel_size) // stem_layer.stride + 1
         )
-    grid = " → ".join(str(side) for side in sides)
-    if factor > 1:
-        return f"{factor}×{factor} pixel unshuffle\n+{len(stem_layers)} conv layers\n{grid} tokens"
-    strides = ", ".join(str(stem_layer.stride) for stem_layer in stem_layers)
+    # 结构图的一格只放得下三段左右，舍去输入边长，保留逐级下采样后的特征图边长。
+    grid = " → ".join(str(side) for side in sides[1:])
     suffix = "\nKaiming init" if vit_uses_kaiming_stem(architecture) else ""
-    return f"{len(stem_layers)} conv layers\nStrides {strides}\n{grid} tokens{suffix}"
+    if factor > 1:
+        return f"{factor}×{factor} unshuffle\n+{len(stem_layers)} conv layers\n{grid}{suffix}"
+    strides = ", ".join(str(stem_layer.stride) for stem_layer in stem_layers)
+    return f"{len(stem_layers)} conv layers\nStrides {strides}\n{grid}{suffix}"
 
 
 def vit_layout(architecture: str) -> tuple[int, int, int]:
@@ -272,7 +273,7 @@ class VisionTransformerBackbone(nn.Module):
         self.norm = nn.LayerNorm(FEATURE_DIM)
 
         # 历史入口保留 xavier 初始化，以便复核旧归档；优化入口改用 Kaiming 初始化，
-        # 补偿三层卷积逐层收缩的激活尺度，使首个编码块的输入与位置嵌入量级接近。
+        # 补偿三层卷积逐层收缩的激活尺度，让内容信号不再弱于位置嵌入。
         kaiming_stem = vit_uses_kaiming_stem(architecture)
         for layer in self.patch_projection.modules():
             if isinstance(layer, (nn.Linear, nn.Conv2d)):

@@ -168,7 +168,7 @@ def compare_validation(baseline_run: Path, candidate_run: Path, *, change: str =
     Args:
         baseline_run (Path): 用作基线的 ViT 归档。
         candidate_run (Path): 用于对照的 ViT 归档，只需完成训练。
-        change (str): 允许变化的条件，取 architecture、translation、optimizer 或 training_budget。
+        change (str): 允许变化的条件，取 architecture、translation、affine、optimizer 或 training_budget。
 
     Returns:
         dict: 两份验证摘要及正确数与准确率变化。轮次预算对照还报告相同轮次范围的成绩。

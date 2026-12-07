@@ -94,10 +94,14 @@ class OptimizedTokenizerTests(unittest.TestCase):
                 self.assertGreater(gradient.abs().sum().item(), 0.0)
 
     def test_stem_summary_reports_grids(self) -> None:
-        """结构图描述包含重排、步长串和最终特征图边长。"""
-        self.assertIn("pixel unshuffle", vit_stem_summary(UNSHUFFLE_81_ARCHITECTURE))
+        """结构图描述包含重排、步长串、逐级特征图边长和 Kaiming 初始化。"""
+        self.assertIn("3×3 unshuffle", vit_stem_summary(UNSHUFFLE_81_ARCHITECTURE))
+        self.assertIn("27 → 14 → 7", vit_stem_summary(UNSHUFFLE_81_ARCHITECTURE))
+        self.assertIn("Kaiming init", vit_stem_summary(UNSHUFFLE_81_ARCHITECTURE))
         self.assertIn("Strides 2, 2, 2", vit_stem_summary(STRIDE2_81_ARCHITECTURE))
-        self.assertIn("11 tokens", vit_stem_summary(STRIDE2_81_ARCHITECTURE))
+        self.assertIn("41 → 21 → 11", vit_stem_summary(STRIDE2_81_ARCHITECTURE))
+        self.assertIn("Kaiming init", vit_stem_summary(STRIDE2_81_ARCHITECTURE))
+        self.assertNotIn("Kaiming init", vit_stem_summary(CONV_MEAN_POOL_81_ARCHITECTURE))
         with self.assertRaises(ValueError):
             vit_stem_summary("vit28_conv_mean_pool")
 
@@ -167,6 +171,48 @@ class AffineConfigTests(unittest.TestCase):
             self.assertEqual(config.affine.max_rotation_degrees, 5.0)
             self.assertEqual(config.image_size, 81)
             self.assertIn("affine", config.snapshot())
+
+
+class AffineConfigBoundsTests(unittest.TestCase):
+    """平移范围按布局边长校验，缺少架构时给出可读的方案错误。"""
+
+    def _write(self, directory: str, name: str, text: str) -> Path:
+        """把临时 TOML 写入测试目录并返回路径。"""
+        path = Path(directory) / name
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_translation_range_is_validated_at_config_load(self) -> None:
+        """81×81 输入允许最多 39 像素平移，40 像素在读取配置时即被拒绝。"""
+        base = (PROJECT_ROOT / "configs/task-t/transformer81_unshuffle.toml").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as directory:
+            valid = self._write(directory, "valid.toml", base.replace("max_translation_pixels = 3", "max_translation_pixels = 39"))
+            self.assertEqual(
+                load_backbone_comparison_config(valid, PROJECT_ROOT).augmentation.max_translation_pixels, 39,
+            )
+            invalid = self._write(directory, "invalid.toml", base.replace("max_translation_pixels = 3", "max_translation_pixels = 40"))
+            with self.assertRaises(ValueError):
+                load_backbone_comparison_config(invalid, PROJECT_ROOT)
+
+    def test_translation_without_architecture_reports_scheme_error(self) -> None:
+        """省略 architecture 时按「方案只用于 ViT」报 ValueError，而不是 KeyError。"""
+        text = (
+            'data_dir = "data"\n'
+            'run_dir = "runs/tmp"\n'
+            "seed = 42\n"
+            'device = "cpu"\n'
+            "threads = 2\n"
+            "embedding_dim = 128\n"
+            'protocol = "closed-set"\n'
+            "[training]\n"
+            "max_epochs = 20\n"
+            "[augmentation]\n"
+            "max_translation_pixels = 1\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = self._write(directory, "no_architecture.toml", text)
+            with self.assertRaises(ValueError):
+                load_backbone_comparison_config(path, PROJECT_ROOT)
 
 
 class AffineLoaderTests(unittest.TestCase):
@@ -250,6 +296,24 @@ class AffineLoaderTests(unittest.TestCase):
         self.assertEqual(labels[0].sort().values.tolist(), [0, 0, 0, 0, 1, 1, 1, 1])
         # 概率为 0 时仿射是恒等变换，仅剩平移；四边像素至少有一处被清零。
         self.assertTrue(torch.any(images[0] == 0.0))
+
+    def test_shuffle_seed_is_independent_from_affine_seed(self) -> None:
+        """批次顺序只由 shuffle_seed 决定，仿射采样种子不影响图像顺序。"""
+        dataset = self._dataset()
+        first = AffineTrainingLoader(
+            dataset, torch.device("cpu"), self._settings(batch_size=8), 5, AffineConfig(), shuffle_seed=7,
+        )
+        second = AffineTrainingLoader(
+            dataset, torch.device("cpu"), self._settings(batch_size=8), 6, AffineConfig(), shuffle_seed=7,
+        )
+        _, first_labels = self._collect(first)
+        _, second_labels = self._collect(second)
+        generator = torch.Generator()
+        generator.manual_seed(7)
+        order = torch.randperm(8, generator=generator)
+        base_labels = torch.tensor([0, 0, 0, 0, 1, 1, 1, 1])
+        self.assertEqual(first_labels[0].tolist(), base_labels[order].tolist())
+        self.assertEqual(first_labels[0].tolist(), second_labels[0].tolist())
 
     def test_loader_rejects_validation_split_and_bad_translation(self) -> None:
         """增强只允许训练集，且平移上限需要小于图边长的一半。"""
