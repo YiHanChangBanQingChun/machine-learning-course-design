@@ -286,6 +286,26 @@ seed 42、43、44 的最佳验证正确数分别变化 +6、+2、+4 题，测试
 
 本地 28×28、30k 无增强逐轮重采样组测试为 346/400，验证为 272/320，累计约 16 分 24 秒。新配置转对 26 道、转错 23 道，按字母表配对置换 p=0.7305。当前优势为 3 道测试题，验证正确数少 10 道，尚缺同尺寸有／无增强对照。100k 可选组未纳入本批。[历史对照](runs/task3_course_seed42_epoch_random-margin-0.5_20261122-215107/metrics.json)
 
+### 任务 2、3 · Win11 轮内验证与逐轮重采样精修（2026-12-07）
+
+2026-12-07 20:35（北京时间）通过 SSH 检查旧优化批次的运行状态。`runs/reproduction/task23-optimization-win11/seed-42/task2-150k-affine-batch-validation` 启动于 Win11 本地时间 01:56:35，检查时完成 9 个整轮，GPU 占用 99%、显存 1.47/4.10 GiB。`validation.json` 的最佳权重仍在第 1 轮（240/320，75.00%，欧氏），`batch_validation.csv` 显示第 1 轮内累计 2,637／5,274／7,911／10,547 批的验证为 67.50%／72.19%／71.25%／75.00%，第 2 轮同四个位置为 72.50%／72.81%／71.25%／70.94%，之后各轮在 59–65% 间回落。结论：2,637 批粒度的轮内验证没有找到优于轮末的权重，任务 2 81×81 的瓶颈是同一批 1.35M 配对在整轮内重复使用导致的过拟合；任务 3 验证只在轮末进行，峰值是否落在轮内仍未测。
+
+据此新增两个训练接口，旧配置的快照与检查点签名保持不变：
+
+- 任务 2 的 `pair_sampling`（顶层字段，默认 `fixed`）：`epoch_random` 时每轮用 `seed + 2000 × epoch` 重新采样基础对并重建八份仿射，`history.csv` 记录 `pair_sampling_seconds`。
+- 任务 3 的 `validation_interval_batches`（顶层字段，默认 0）：按批次间隔在轮内验证并允许选中，写出 `batch_validation.csv`、`validation.json`/`metrics.json` 的 `best_batch`，`history.csv` 记录 `intra_validation_seconds`，并新增轮内验证图。
+
+| 组合 | 配置 | 检验的问题 | 预计轮时 |
+| --- | --- | --- | ---: |
+| `task2-150k-affine-epoch-random` | 150k＋8、逐轮重采样、每 1,319 批验证 | 数据重采样能否延后过拟合 | 约 26 分钟 |
+| `task2-150k-affine-epoch-random-wd5e4` | 同上，权重衰减 5e-4 | 重采样下的正则化收益 | 约 26 分钟 |
+| `task3-75k-affine-batch-validation` | 75k＋8、间隔 0.5、每 1,318 批验证 | 峰值是否落在轮内 | 约 18 分钟 |
+| `task3-100k-affine-batch-validation`（可选） | 100k＋8、轮内验证 | 扩量收益 | 约 24 分钟 |
+| `task3-margin075-batch-validation`（可选） | 75k＋8、间隔 0.75、轮内验证 | 81×81 下的间隔选择 | 约 18 分钟 |
+| `task3-135k-affine4`（可选） | 135k＋4、同旧队列样本构成 | 同预算下增加基础组合 | 约 18 分钟 |
+
+任务 2 精修组为 60 轮上限、耐心 12；任务 3 精修组同样 60 轮上限、耐心 12。批跑入口为 [script/run_task23_refinement_win11.ps1](script/run_task23_refinement_win11.ps1)，默认批次目录 `runs/reproduction/task23-refinement-win11/seed-42/`，默认依次运行前三个组合。旧队列仍在运行时先停止再启动新批次，避免共享 GPU。上述精修组的正式结果待运行后回填。
+
 ## 任务 4 · 课程版两种划分
 
 两组均为 Mac MPS FP32、`spatial28`、128 维、seed 42、batch 128，无仿射。SGD 初始学习率 `0.05`，每轮乘 `0.99`，动量 `0.5→0.9`，`weight_decay=1e-4`，最多 200 轮，早停耐心 20 轮。各组按其验证准确率选权重。

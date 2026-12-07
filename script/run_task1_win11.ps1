@@ -1,4 +1,4 @@
-﻿#Requires -Version 5.1
+#Requires -Version 5.1
 <#
 .SYNOPSIS
 在 Win11 的 CUDA 环境中顺序运行任务 1 的训练、测试和出图。
@@ -22,11 +22,12 @@ param(
     [switch]$Followup,
     [switch]$Refinement,
     [switch]$Task234Paper81,
-    [switch]$Task23Optimization
+    [switch]$Task23Optimization,
+    [switch]$Task23Refinement
 )
 
 $ErrorActionPreference = 'Stop'
-$useTask234Catalog = $Task234Paper81 -or $Task23Optimization
+$useTask234Catalog = $Task234Paper81 -or $Task23Optimization -or $Task23Refinement
 
 function Resolve-Python {
     param([string]$Requested)
@@ -205,7 +206,8 @@ function Invoke-ExperimentJob {
 if ($Followup -and $Refinement) {
     throw '-Followup 和 -Refinement 只能指定其中之一。'
 }
-if (($useTask234Catalog -and ($Followup -or $Refinement)) -or ($Task234Paper81 -and $Task23Optimization)) {
+$task234Batches = @($Task234Paper81, $Task23Optimization, $Task23Refinement) | Where-Object { $_ }
+if (($useTask234Catalog -and ($Followup -or $Refinement)) -or $task234Batches.Count -gt 1) {
     throw '每次只能指定一个实验批次。'
 }
 if ($useTask234Catalog) {
@@ -214,6 +216,10 @@ if ($useTask234Catalog) {
     if ($Task23Optimization) {
         $experiments = @(Get-Task23OptimizationExperiments)
         $defaultBatchDirectory = 'runs/reproduction/task23-optimization-win11'
+    }
+    elseif ($Task23Refinement) {
+        $experiments = @(Get-Task23RefinementExperiments)
+        $defaultBatchDirectory = 'runs/reproduction/task23-refinement-win11'
     }
     else {
         $experiments = @(Get-Task234Paper81Experiments)

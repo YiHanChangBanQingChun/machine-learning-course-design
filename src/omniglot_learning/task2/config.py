@@ -43,6 +43,8 @@ class ContrastiveConfig:
         matched_train_pairs (bool): 训练正负对是否共享锚图与候选书写编号。
         batched_pairs (bool): 是否在训练设备上批量读取配对并执行仿射。
         validation_interval_batches (int): 轮内验证的批次间隔，0 表示只在轮末验证。
+        pair_sampling (str): 训练配对采样方式，fixed 表示整个运行复用同一批配对，
+            epoch_random 表示每轮用新的种子重新采样配对和仿射副本。
     """
 
     data_dir: Path
@@ -59,6 +61,7 @@ class ContrastiveConfig:
     matched_train_pairs: bool = False
     batched_pairs: bool = False
     validation_interval_batches: int = 0
+    pair_sampling: str = "fixed"
 
     @property
     def image_size(self) -> int:
@@ -85,6 +88,8 @@ class ContrastiveConfig:
                 del values[field]
         if self.validation_interval_batches == 0:
             del values["validation_interval_batches"]
+        if self.pair_sampling == "fixed":
+            del values["pair_sampling"]
         return values
 
 
@@ -125,5 +130,7 @@ def load_contrastive_config(path: Path, project_root: Path) -> ContrastiveConfig
     interval = config.validation_interval_batches
     if type(interval) is not int or interval < 0:
         raise ValueError("validation_interval_batches 需要是非负整数")
+    if config.pair_sampling not in ("fixed", "epoch_random"):
+        raise ValueError("pair_sampling 需要是 fixed 或 epoch_random")
     validate_margin(config.margin)
     return config

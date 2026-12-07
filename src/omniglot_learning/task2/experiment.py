@@ -166,7 +166,24 @@ def checkpoint_signature(config: ContrastiveConfig, description: dict) -> dict:
         signature["affine_geometry"] = "native_105_translation"
     if config.validation_interval_batches:
         signature["validation_interval_batches"] = config.validation_interval_batches
+    if config.pair_sampling != "fixed":
+        signature["pair_sampling"] = config.pair_sampling
     return signature
+
+
+def pair_sampling_seed(config: ContrastiveConfig, epoch: int) -> int:
+    """返回该轮训练配对池使用的随机种子。
+
+    Args:
+        config (ContrastiveConfig): 包含采样模式与运行种子的任务 2 配置。
+        epoch (int): 即将开始的训练轮次，从 1 开始。
+
+    Returns:
+        int: 固定模式始终返回运行种子；逐轮重采样为每轮派生独立种子。
+    """
+    if config.pair_sampling == "fixed":
+        return config.seed
+    return config.seed + 2000 * epoch
 
 
 def select_validation_result(results: dict[str, dict], epoch: int, margin: float, pair_loss: float) -> dict:
@@ -344,26 +361,31 @@ class ContrastiveExperiment:
             print(f"训练已结束，最佳轮次 {best_epoch}。", flush=True)
             return
 
-        # 配对记录和验证轮次在各轮固定，训练加载器按轮次重新打乱访问顺序。
-        train_pairs = PairDataset(
-            corpus, train, settings.train_pairs, config.seed, settings.affine_copies,
-            cross_drawer_negatives=config.train_cross_drawer_negatives,
-            matched_pairs=config.matched_train_pairs,
-        )
+        def build_train_pairs(epoch: int) -> PairDataset:
+            """生成该轮的训练配对池；固定模式在各轮返回同一个种子。"""
+            return PairDataset(
+                corpus, train, settings.train_pairs, pair_sampling_seed(config, epoch), settings.affine_copies,
+                cross_drawer_negatives=config.train_cross_drawer_negatives,
+                matched_pairs=config.matched_train_pairs,
+            )
+
+        # 固定模式只建一次配对池；逐轮重采样在每轮开始前重建并刷新仿射矩阵。
+        train_pairs = build_train_pairs(1) if config.pair_sampling == "fixed" else None
         validation_pairs = PairDataset(corpus, validation, settings.validation_pairs, config.seed + 1)
         validation_episodes = build_episodes(validation, 16, config.seed + 2)
+        effective_pairs = settings.train_pairs * (1 + settings.affine_copies)
         print(
-            f"device={self.device} architecture={config.architecture} train_pairs={len(train_pairs)} "
-            f"margin={config.margin} precision={training_precision}",
+            f"device={self.device} architecture={config.architecture} train_pairs={effective_pairs} "
+            f"margin={config.margin} sampling={config.pair_sampling} precision={training_precision}",
             flush=True,
         )
         batched_pairs = None
-        if config.batched_pairs:
+        if config.batched_pairs and config.pair_sampling == "fixed":
             preparation_start = perf_counter()
             batched_pairs = BatchedTrainingPairs(train_pairs, self.device)
             environment["pair_batch_preparation_seconds"] = perf_counter() - preparation_start
             write_json(config.run_dir / "environment.json", environment)
-        batches_per_epoch = (len(train_pairs) + settings.batch_size - 1) // settings.batch_size
+        batches_per_epoch = (effective_pairs + settings.batch_size - 1) // settings.batch_size
 
         def record_validation(epoch: int, batch_index: int) -> dict:
             """固定验证题选检查点，同时记下两种距离的正确数和成对损失。"""
@@ -397,6 +419,19 @@ class ContrastiveExperiment:
             start_time = perf_counter()
             learning_rate, momentum = set_schedule(optimizer, settings, epoch)
             intra_validation_seconds = 0.0
+            pair_sampling_seconds = 0.0
+            if config.pair_sampling == "epoch_random":
+                sampling_start = perf_counter()
+                epoch_pairs = build_train_pairs(epoch)
+                if config.batched_pairs:
+                    # 图像库只上传一次，后续轮次只替换配对索引和仿射矩阵。
+                    if batched_pairs is None:
+                        batched_pairs = BatchedTrainingPairs(epoch_pairs, self.device)
+                    else:
+                        batched_pairs.update(epoch_pairs)
+                else:
+                    train_pairs = epoch_pairs
+                pair_sampling_seconds = perf_counter() - sampling_start
 
             def validate_during_epoch(batch_index: int) -> None:
                 """轮末沿用原验证流程，避免最后一批重复验证。"""
@@ -438,6 +473,7 @@ class ContrastiveExperiment:
                 "momentum": momentum,
                 "seconds": epoch_seconds,
                 "train_seconds": train_seconds,
+                "pair_sampling_seconds": pair_sampling_seconds,
             }
             state["history"].append(history_row)
             if epoch - best["best_epoch"] >= settings.patience:
@@ -528,6 +564,8 @@ class ContrastiveExperiment:
         metrics["best_epoch"] = best["best_epoch"]
         if "best_batch" in best:
             metrics["best_batch"] = best["best_batch"]
+        if config.pair_sampling != "fixed":
+            metrics["pair_sampling"] = config.pair_sampling
         metrics["validation_one_shot_accuracy"] = best["one_shot_accuracy"]
         metrics["completed_epochs"] = len(state["history"])
         metrics["stop_reason"] = state["stop_reason"]

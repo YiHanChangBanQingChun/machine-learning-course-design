@@ -1,0 +1,20 @@
+# 与逐轮重采样组相同，只把编码器的 SGD 权重衰减从 1e-4 提高到 5e-4。
+data_dir = "data"
+run_dir = "runs/task2_paper81/150k-affine-epoch-random-wd5e4"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "paper81"
+embedding_dim = 128
+margin = 1.5
+matched_train_pairs = true
+batched_pairs = true
+pair_sampling = "epoch_random"
+validation_interval_batches = 1319
+
+[training]
+train_pairs = 150000
+affine_copies = 8
+weight_decay = 0.0005
+max_epochs = 60
+patience = 12

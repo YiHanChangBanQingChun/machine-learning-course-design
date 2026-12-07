@@ -1,4 +1,4 @@
-﻿# 各场景的配置、协议和预期图件用于校验三阶段产物。
+# 各场景的配置、协议和预期图件用于校验三阶段产物。
 function New-Task234Case {
     param(
         [string]$Name,
@@ -53,4 +53,15 @@ function Get-Task23OptimizationExperiments {
     New-Task234Case -Name 'task3-100k-affine' -Task 'task3' -Config 'paper81_100k_affine' -Optional
 }
 
-Export-ModuleMember -Function Get-Task234Paper81Experiments, Get-Task23OptimizationExperiments
+function Get-Task23RefinementExperiments {
+    # 先验证任务 2 的逐轮重采样能否缓解首轮后过拟合，再用轮内验证收紧任务 3 的选模。
+    New-Task234Case -Name 'task2-150k-affine-epoch-random' -Task 'task2' -Config 'paper81_affine_epoch_random' -BatchValidation
+    New-Task234Case -Name 'task3-75k-affine-batch-validation' -Task 'task3' -Config 'paper81_batch_validation' -BatchValidation
+    New-Task234Case -Name 'task2-150k-affine-epoch-random-wd5e4' -Task 'task2' -Config 'paper81_affine_epoch_random_wd5e4' -BatchValidation
+    New-Task234Case -Name 'task3-100k-affine-batch-validation' -Task 'task3' -Config 'paper81_100k_batch_validation' -BatchValidation -Optional
+    New-Task234Case -Name 'task3-margin075-batch-validation' -Task 'task3' -Config 'paper81_margin075_batch_validation' -BatchValidation -Optional
+    # 沿用旧批次已准备好的同预算样本构成对照，供替换旧队列时选用。
+    New-Task234Case -Name 'task3-135k-affine4' -Task 'task3' -Config 'paper81_135k_affine4' -Optional
+}
+
+Export-ModuleMember -Function Get-Task234Paper81Experiments, Get-Task23OptimizationExperiments, Get-Task23RefinementExperiments

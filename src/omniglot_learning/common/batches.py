@@ -111,6 +111,18 @@ class BatchedTrainingPairs:
         self.groups.prepare(image_groups, len(pairs), pairs.seed)
         self.labels = pairs.labels[:len(image_groups)].to(device)
 
+    def update(self, pairs: PairDataset) -> None:
+        """用新的配对池替换记录和仿射矩阵，复用已上传到设备的图像库。
+
+        Args:
+            pairs (PairDataset): 与当前池配对数相同的新配对池，逐轮重采样时使用。
+        """
+        image_groups = []
+        for pair in pairs.pair_records:
+            image_groups.append((pair.image_index_1, pair.image_index_2))
+        self.groups.prepare(image_groups, len(pairs), pairs.seed)
+        self.labels = pairs.labels[:len(image_groups)].to(self.groups.device)
+
     def batches(self, settings: BatchSettings, seed: int) -> Iterator[tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
         """按给定轮次种子返回第一分支、第二分支和同类标签。"""
         for branches, base_indices in self.groups.batches(settings, seed):

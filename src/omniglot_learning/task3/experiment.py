@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from time import perf_counter
 
 import torch
@@ -35,6 +35,7 @@ def train_epoch(
     device: torch.device,
     margin: float,
     scaler: torch.amp.GradScaler | None,
+    after_batch: Callable[[int], None] | None = None,
 ) -> float:
     """让三个分支共同更新编码器，返回按三元组数加权的一轮平均损失。
 
@@ -45,6 +46,7 @@ def train_epoch(
         device (torch.device): 模型和训练批次所在的设备。
         margin (float): 异类平方距离应超过同类平方距离的间隔。
         scaler (GradScaler | None): CUDA 混合精度的梯度缩放器，FP32 时为 None。
+        after_batch (Callable | None): 完成一个批次后的回调，参数为轮内批次编号。
 
     Returns:
         float: 按三元组数加权的平均 hinge 损失。
@@ -52,7 +54,7 @@ def train_epoch(
     model.train()
     loss_sum = torch.zeros((), device=device)
     triplet_count = 0
-    for x_a, x_p, x_n in loader:
+    for batch_index, (x_a, x_p, x_n) in enumerate(loader, start=1):
         x_a = x_a.to(device)
         x_p = x_p.to(device)
         x_n = x_n.to(device)
@@ -70,6 +72,8 @@ def train_epoch(
             scaler.update()
         loss_sum += losses.detach().sum()
         triplet_count += x_a.size(0)
+        if after_batch is not None:
+            after_batch(batch_index)
     mean_loss = loss_sum.item() / triplet_count
     return mean_loss
 
@@ -186,6 +190,8 @@ def checkpoint_signature(config: TripletConfig, description: dict) -> dict:
     }
     if config.batched_triplets:
         signature["training_triplet_batching"] = "batched_affine_v1"
+    if config.validation_interval_batches:
+        signature["validation_interval_batches"] = config.validation_interval_batches
     return signature
 
 
@@ -361,10 +367,16 @@ class TripletExperiment:
         config.run_dir.mkdir(parents=True, exist_ok=True)
         history_path = config.run_dir / "history.csv"
         validation_path = config.run_dir / "validation.json"
+        batch_history_path = config.run_dir / "batch_validation.csv"
+        validation_interval = config.validation_interval_batches
+        if validation_interval:
+            state.setdefault("batch_history", [])
         if state["history"]:
             # 检查点先于日志落盘。恢复时补齐中断前可能来不及写出的文本记录。
             write_history(history_path, state["history"])
             write_json(validation_path, state["best_validation"])
+            if validation_interval:
+                write_history(batch_history_path, state["batch_history"])
         if state["stop_reason"]:
             best_epoch = state["best_validation"]["best_epoch"]
             print(f"训练已结束，最佳轮次 {best_epoch}。", flush=True)
@@ -400,6 +412,57 @@ class TripletExperiment:
             f"margin={config.margin} precision={training_precision} sampling={settings.sampling}",
             flush=True,
         )
+        def record_validation(epoch: int, batch_index: int, *, full: bool) -> tuple[dict, dict, dict | None]:
+            """在固定验证查询上选检查点，轮末额外记录诊断与训练探针。
+
+            Args:
+                epoch (int): 当前训练轮次。
+                batch_index (int): 本轮内已完成的批次编号。
+                full (bool): 是否同时计算三元组诊断和训练探针；轮内验证只用固定验证查询。
+
+            Returns:
+                tuple[dict, dict, dict | None]: 当前验证指标、固定三元组诊断和可选的训练探针诊断。
+            """
+            model.eval()
+            diagnostic = describe_validation_triplets(
+                model, validation_triplets, settings.batch_size, self.device, config.margin,
+            )
+            results, _ = evaluate_nearest_neighbors(
+                model.encode, corpus, validation_episodes, self.device, (DISTANCE_METRIC,),
+            )
+            current = results[DISTANCE_METRIC]
+            cumulative_batches = None
+            if validation_interval:
+                cumulative_batches = (epoch - 1) * train_batch_count + batch_index
+                state["batch_history"].append({
+                    "epoch": epoch,
+                    "batch_in_epoch": batch_index,
+                    "cumulative_train_batches": cumulative_batches,
+                    "validation_loss": diagnostic["triplet_loss"],
+                    "validation_one_shot_accuracy": current["one_shot_accuracy"],
+                })
+            previous = state["best_validation"]
+            # 三元组损失衡量固定三元组约束，检查点按 20-way 验证正确数选出。
+            if previous is None or current["correct"] > previous["correct"]:
+                selected = dict(current)
+                selected["best_epoch"] = epoch
+                selected["margin"] = config.margin
+                selected["distance_metric"] = DISTANCE_METRIC
+                selected["triplet_diagnostics"] = diagnostic
+                if cumulative_batches is not None:
+                    selected["best_batch"] = cumulative_batches
+                state["best_validation"] = selected
+                best_model = {}
+                for name, tensor in model.state_dict().items():
+                    best_model[name] = tensor.detach().cpu().clone()
+                state["best_model"] = best_model
+            probe_diagnostic = None
+            if full:
+                probe_diagnostic = describe_validation_triplets(
+                    model, train_probe, settings.batch_size, self.device, config.margin,
+                )
+            return current, diagnostic, probe_diagnostic
+
         start_epoch = len(state["history"]) + 1
         for epoch in range(start_epoch, settings.max_epochs + 1):
             start_time = perf_counter()
@@ -415,6 +478,23 @@ class TripletExperiment:
                     batch_groups.prepare(train_triplets.image_groups(), len(train_triplets), train_triplets.seed)
                 sampling_seconds = perf_counter() - sampling_start
 
+            intra_validation_seconds = 0.0
+
+            def validate_during_epoch(batch_index: int) -> None:
+                """在轮内间隔点验证，轮末仍沿用完整验证流程。"""
+                nonlocal intra_validation_seconds
+                if batch_index >= train_batch_count or batch_index % validation_interval != 0:
+                    return
+                validation_start = perf_counter()
+                mid_current, mid_diagnostic, _ = record_validation(epoch, batch_index, full=False)
+                model.train()
+                intra_validation_seconds += perf_counter() - validation_start
+                print(
+                    f"validation epoch={epoch:03d} batch={batch_index}/{train_batch_count} "
+                    f"accuracy={mid_current['one_shot_accuracy']:.2%} loss={mid_diagnostic['triplet_loss']:.4f}",
+                    flush=True,
+                )
+
             train_start = perf_counter()
             # 三种策略都用同一轮次种子打乱，固定随机组仍采用原来的组池和顺序。
             loader_seed = config.seed + 1000 + epoch
@@ -422,32 +502,11 @@ class TripletExperiment:
                 loader = make_loader(train_triplets, settings, loader_seed, shuffle=True)
             else:
                 loader = batch_groups.image_batches(settings, loader_seed)
-            train_loss = train_epoch(model, loader, optimizer, self.device, config.margin, scaler)
-            train_seconds = perf_counter() - train_start
+            callback = validate_during_epoch if validation_interval else None
+            train_loss = train_epoch(model, loader, optimizer, self.device, config.margin, scaler, callback)
+            train_seconds = perf_counter() - train_start - intra_validation_seconds
 
-            model.eval()
-            diagnostic = describe_validation_triplets(
-                model, validation_triplets, settings.batch_size, self.device, config.margin,
-            )
-            probe_diagnostic = describe_validation_triplets(
-                model, train_probe, settings.batch_size, self.device, config.margin,
-            )
-            results, _ = evaluate_nearest_neighbors(
-                model.encode, corpus, validation_episodes, self.device, (DISTANCE_METRIC,),
-            )
-            current = results[DISTANCE_METRIC]
-            previous = state["best_validation"]
-            # 三元组损失衡量固定三元组约束，检查点按 20-way 验证正确数选出。
-            if previous is None or current["correct"] > previous["correct"]:
-                current["best_epoch"] = epoch
-                current["margin"] = config.margin
-                current["distance_metric"] = DISTANCE_METRIC
-                current["triplet_diagnostics"] = diagnostic
-                state["best_validation"] = current
-                best_model = {}
-                for name, tensor in model.state_dict().items():
-                    best_model[name] = tensor.detach().cpu().clone()
-                state["best_model"] = best_model
+            current, diagnostic, probe_diagnostic = record_validation(epoch, train_batch_count, full=True)
             best = state["best_validation"]
 
             epoch_seconds = perf_counter() - start_time
@@ -466,6 +525,7 @@ class TripletExperiment:
                 "seconds": epoch_seconds,
                 "train_seconds": train_seconds,
                 "sampling_seconds": sampling_seconds,
+                "intra_validation_seconds": intra_validation_seconds,
                 "train_probe_active_triplet_fraction": probe_diagnostic["active_triplet_fraction"],
                 "mining_requested": requested_count,
                 "mining_matched": matched_count,
@@ -479,6 +539,8 @@ class TripletExperiment:
                 state["stop_reason"] = "max_epochs"
             self._save_epoch(state, model, optimizer, scaler)
             write_history(history_path, state["history"])
+            if validation_interval:
+                write_history(batch_history_path, state["batch_history"])
             write_json(validation_path, best)
             print(
                 f"epoch={epoch:03d} loss={train_loss:.4f} val_loss={diagnostic['triplet_loss']:.4f} "
@@ -543,6 +605,8 @@ class TripletExperiment:
         metrics["margin"] = config.margin
         metrics["distance_metric"] = DISTANCE_METRIC
         metrics["best_epoch"] = best["best_epoch"]
+        if "best_batch" in best:
+            metrics["best_batch"] = best["best_batch"]
         metrics["validation_one_shot_accuracy"] = best["one_shot_accuracy"]
         metrics["completed_epochs"] = len(state["history"])
         metrics["stop_reason"] = state["stop_reason"]

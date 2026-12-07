@@ -6,9 +6,34 @@ from matplotlib import rc_context
 from matplotlib.figure import Figure
 
 from ..common.figures import (
-    BLUE, FIGURE_STYLE, diagram_arrow, diagram_node, encoder_canvas,
+    BLUE, FIGURE_STYLE, diagram_arrow, diagram_node, encoder_canvas, finish_axis,
     plot_epoch_series, plot_learning_curves, read_history, read_json, save_figure,
 )
+
+
+def plot_batch_validation(output_dir: Path, rows: list[dict[str, str]], validation: dict) -> None:
+    """用累计批次标出轮内和轮末验证，以及正式评估采用的检查点。
+
+    Args:
+        output_dir (Path): 已创建的图件输出目录。
+        rows (list[dict[str, str]]): batch_validation.csv 的逐行记录。
+        validation (dict): 训练结束后的最佳验证摘要。
+    """
+    batches = [int(row["cumulative_train_batches"]) for row in rows]
+    accuracies = [100 * float(row["validation_one_shot_accuracy"]) for row in rows]
+    with rc_context(FIGURE_STYLE):
+        figure = Figure(figsize=(7.2, 3.4), layout="constrained")
+        axis = figure.subplots()
+        axis.plot(batches, accuracies, color=BLUE, label="20-way one-shot")
+        best_batch = validation.get("best_batch")
+        if best_batch is not None:
+            axis.axvline(best_batch, linestyle=":", color="0.4", label=f"Selected batch {best_batch:,}")
+        axis.set_xlabel("Cumulative training batches")
+        axis.set_ylabel("Validation accuracy (%)")
+        axis.set_title("20-way validation within and at the end of each epoch", loc="left")
+        axis.legend(frameon=False)
+        finish_axis(axis)
+        save_figure(figure, output_dir, "batch_validation")
 
 
 def plot_architecture(output_dir: Path, architecture: str, embedding_dim: int) -> None:
@@ -89,3 +114,5 @@ def render_figures(run_dir: Path) -> None:
             [("validation_one_shot_accuracy", "20-way one-shot")],
         )
         plot_triplet_diagnostics(output_dir, history, config["margin"])
+        if config.get("validation_interval_batches"):
+            plot_batch_validation(output_dir, read_history(run_dir, "batch_validation.csv"), validation)

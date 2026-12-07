@@ -170,6 +170,36 @@ $runner = '.\script\run_task23_optimization_win11.ps1'
 
 直接运行 `& $runner` 会依次完成前三组。用 `-Case task3-100k-affine` 运行可选扩量组。归档写入 `runs/reproduction/task23-optimization-win11/seed-42/`，各组依次训练、评估和出图。[批跑入口](script/run_task23_optimization_win11.ps1)
 
+### Win11 任务 2、3 精修对照
+
+2026-12-07 通过 SSH 检查正在运行的旧优化批次（`runs/reproduction/task23-optimization-win11/seed-42/task2-150k-affine-batch-validation`）：第 1 轮末（累计 10,547 批）验证恰为 75.00%，第 2–9 轮回落到 60–65%，2,637 批粒度的轮内验证也没有找到更高的更早权重。可见任务 2 的主要问题不是选模粒度，而是**同一批 1.35M 配对在整个运行中重复使用**：第一个整轮后即开始过拟合。任务 3 的每轮三元组本就重采样，但验证只在轮末进行，峰值可能落在轮内。
+
+本批固定 seed 42、batch 128、CUDA AMP、训练划分、320 道验证题和 400 道正式测试题，保留任务 2 的对比损失与间隔 1.5、任务 3 的三元组损失与间隔 0.5 及逐轮重采样，只用最近邻测试。
+
+| 组合 | 检验的问题 | 预计轮时 |
+| --- | --- | ---: |
+| `task2-150k-affine-epoch-random` | 每轮重新采样 150,000 个基础对并重建八份仿射（每轮 1.35M 对），每 1,319 批轮内验证；检验数据重采样能否延后过拟合并提高验证峰值 | 约 26 分钟 |
+| `task2-150k-affine-epoch-random-wd5e4` | 同一配方上只把权重衰减从 1e-4 提到 5e-4，比较同样重采样下的正则化收益 | 约 26 分钟 |
+| `task3-75k-affine-batch-validation` | 75k＋8 原配方，每 1,318 批及轮末验证，允许轮内权重入选；检查峰值是否落在轮内 | 约 18 分钟 |
+| `task3-100k-affine-batch-validation`（可选） | 每轮从 675,000 增至 900,000 个三元组，并保留轮内验证，检验扩量收益 | 约 24 分钟 |
+| `task3-margin075-batch-validation`（可选） | 间隔从 0.5 改为 0.75，其余同轮内验证组 | 约 18 分钟 |
+| `task3-135k-affine4`（可选） | 与旧队列相同的 135k＋4 样本构成对照 | 约 18 分钟 |
+
+任务 2 的精修组把训练上限设为 60 轮、早停耐心 12 轮；任务 3 各精修组同样 60 轮上限、耐心 12 轮。旧配置的归档字段和检查点签名保持不变：任务 2 仅在 `pair_sampling = "epoch_random"` 时记录该字段，任务 3 仅在 `validation_interval_batches` 非零时记录。任务 2 的 `history.csv` 增加 `pair_sampling_seconds`，任务 3 的 `history.csv` 增加 `intra_validation_seconds`；两任务都可用 `batch_validation.csv` 和 `metrics.json` 的 `best_batch` 定位所选权重，任务 3 新增轮内验证图。
+
+```powershell
+Set-Location 'D:\remote_dev\machine-learning-course-design'
+git switch codex/task1-rtx2050
+git pull --ff-only origin codex/task1-rtx2050
+$runner = '.\script\run_task23_refinement_win11.ps1'
+& $runner -List
+& $runner -Case task2-150k-affine-epoch-random   # 先跑单组验证队列
+& $runner                                       # 默认三组：两个任务 2 重采样组和任务 3 轮内验证组
+```
+
+归档写入 `runs/reproduction/task23-refinement-win11/seed-42/`，重跑同一命令会续训并跳过已完成阶段。可选组用 `-Case task3-100k-affine-batch-validation`、`-Case task3-margin075-batch-validation`、`-Case task3-135k-affine4` 单独运行。旧优化批次仍在跑时，先在该 PowerShell 窗口按 Ctrl+C 停止队列（已完成的整轮检查点可续训），再运行新批次，避免两批同时占用 RTX 2050。默认三组约需 20–24 小时，实际轮数由早停决定。
+
+
 ### 多种子复测与配对统计
 
 在项目根目录运行批处理，按原配置补齐任务 2 的 30k／90k、任务 3 的固定随机间隔 0.2／0.5，以及任务 4 方式 1 的两档权重衰减。批处理在 Mac MPS 上依次执行训练、正式测试和制图，沿用历史 seed 42 及任务 3 的 seed 43 归档。十组新增运行和三阶段日志写入 `runs/course-seed-repeat/`。中断后可用相同命令续接已保存的检查点。

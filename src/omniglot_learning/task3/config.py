@@ -135,6 +135,7 @@ class TripletConfig:
         training (TripletTrainingConfig): 三元组采样和 SGD 训练设置。
         amp (bool): 是否使用 CUDA FP16 混合精度训练。
         batched_triplets (bool): 是否在训练设备上批量读取三元组和处理仿射。
+        validation_interval_batches (int): 轮内验证的批次间隔，0 表示只在轮末验证。
     """
 
     data_dir: Path
@@ -148,6 +149,7 @@ class TripletConfig:
     margin: float = 0.2
     amp: bool = False
     batched_triplets: bool = False
+    validation_interval_batches: int = 0
 
     @property
     def image_size(self) -> int:
@@ -172,6 +174,8 @@ class TripletConfig:
         # 仅在启用新加载方式时记录该字段，旧配置继续使用原格式。
         if not self.batched_triplets:
             del values["batched_triplets"]
+        if self.validation_interval_batches == 0:
+            del values["validation_interval_batches"]
         return values
 
 
@@ -210,5 +214,8 @@ def load_triplet_config(path: Path, project_root: Path) -> TripletConfig:
         raise ValueError("amp 需要是 true 或 false")
     if not isinstance(config.batched_triplets, bool):
         raise ValueError("batched_triplets 需要是 true 或 false")
+    interval = config.validation_interval_batches
+    if type(interval) is not int or interval < 0:
+        raise ValueError("validation_interval_batches 需要是非负整数")
     validate_margin(config.margin)
     return config

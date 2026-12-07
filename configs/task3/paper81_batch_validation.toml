@@ -1,0 +1,18 @@
+# 在 75k+8 基线上增加每 1,318 批一次的轮内验证，轮内与轮末均可选模。
+data_dir = "data"
+run_dir = "runs/task3_paper81/75k-affine-batch-validation"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "paper81"
+embedding_dim = 128
+margin = 0.5
+batched_triplets = true
+validation_interval_batches = 1318
+
+[training]
+sampling = "epoch_random"
+train_triplets = 75000
+affine_copies = 8
+max_epochs = 60
+patience = 12

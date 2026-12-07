@@ -1,0 +1,18 @@
+# 与 75k+8 轮内验证组相同，只把三元组间隔从 0.5 提高到 0.75。
+data_dir = "data"
+run_dir = "runs/task3_paper81/75k-margin075-batch-validation"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "paper81"
+embedding_dim = 128
+margin = 0.75
+batched_triplets = true
+validation_interval_batches = 1318
+
+[training]
+sampling = "epoch_random"
+train_triplets = 75000
+affine_copies = 8
+max_epochs = 60
+patience = 12
