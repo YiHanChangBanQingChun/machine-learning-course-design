@@ -233,6 +233,8 @@ $runner = '.\script\run_task23_vit_win11.ps1'
 & $runner -Case task2-vit81-affine           # 直接跑 81×81 主组
 & $runner -Case task3-vit81-affine           # 可选的任务 3 ViT 组
 ```
+
+2026-12-08 已通过增量 bundle 把 Win11 同步到 `ff96755`，`run_task23_vit_win11.ps1 -List` 正常列出三个组合。28×28 筛选组先运行；若其验证明显低于任务 2 CNN 的 69.38%（222/320），可只保留诊断记录并取消 81×81 主组。
 ### 多种子复测与配对统计
 
 在项目根目录运行批处理，按原配置补齐任务 2 的 30k／90k、任务 3 的固定随机间隔 0.2／0.5，以及任务 4 方式 1 的两档权重衰减。批处理在 Mac MPS 上依次执行训练、正式测试和制图，沿用历史 seed 42 及任务 3 的 seed 43 归档。十组新增运行和三阶段日志写入 `runs/course-seed-repeat/`。中断后可用相同命令续接已保存的检查点。

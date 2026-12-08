@@ -1,6 +1,6 @@
 # Omniglot 复现实验记录
 
-更新日期为 2026-12-07。课内任务以 `course` 为主，`paper` 用于对照 Koch 等（2015）。命令和完整配置见 [README](README.md) 与 [论文版默认配置](configs/task1/paper.toml)。
+更新日期为 2026-12-08。课内任务以 `course` 为主，`paper` 用于对照 Koch 等（2015）。命令和完整配置见 [README](README.md) 与 [论文版默认配置](configs/task1/paper.toml)。
 
 ## 论文基准
 
@@ -337,7 +337,7 @@ seed 42、43、44 的最佳验证正确数分别变化 +6、+2、+4 题，测试
 
 所有组固定 seed 42、batch 128、320 道验证题和 Lake 400 题；任务 2 的 margin 仍为 1.5，任务 3 仍为 0.5，不改变正式测试协议。批跑入口为 [script/run_task23_vit_win11.ps1](script/run_task23_vit_win11.ps1)，默认批次目录 `runs/reproduction/task23-vit-win11/seed-42/`，默认先跑 28×28 筛选组、再跑 81×81 主组，任务 3 ViT 为可选组。判据：先看 28×28 组验证是否显著高于任务 2 CNN 的 69.38%（222/320），若明显更低可只保留诊断记录，再决定是否取消 81×81 主组；81×81 组以验证正确数选模，正式测试用于回填。
 
-当前 Win11 仓库在 `8c8c892`，本次改动提交后需用增量 bundle 同步；Win11 无直连 GitHub。上述对照的正式结果待运行后回填。
+2026-12-08 已通过增量 bundle 把 Win11 从 `8c8c892` 同步到 `ff96755`，并在 Win11 上核对 `run_task23_vit_win11.ps1 -List` 正常列出 `task2-vit28-affine`、`task2-vit81-affine` 和可选的 `task3-vit81-affine`；Win11 无直连 GitHub。上述对照的正式结果待运行后回填。
 
 ## 任务 4 · 课程版两种划分
 
