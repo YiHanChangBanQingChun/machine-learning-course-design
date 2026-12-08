@@ -5,6 +5,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from ..common.backbone import KochBackbone
+from ..task_t.model import VIT_ARCHITECTURES, VisionTransformerBackbone
 
 
 class ContrastiveSiamese(nn.Module):
@@ -18,7 +19,11 @@ class ContrastiveSiamese(nn.Module):
             architecture (str): 编码器布局，可取 spatial28、paper81 或 paper105。
         """
         super().__init__()
-        self.backbone = KochBackbone(architecture, embedding_dim=embedding_dim)
+        if architecture in VIT_ARCHITECTURES:
+            # Transformer 扩展沿用任务 4 的 81×81 轻量 ViT 编码器，输出 128 维特征。
+            self.backbone = VisionTransformerBackbone(architecture)
+        else:
+            self.backbone = KochBackbone(architecture, embedding_dim=embedding_dim)
 
     def encode(self, images: torch.Tensor) -> torch.Tensor:
         """提取一批图像的 L2 归一化嵌入。

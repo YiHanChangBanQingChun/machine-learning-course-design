@@ -1,0 +1,26 @@
+# 任务 3 的 Transformer 骨干：共享 ViT 编码器 + 三元组损失，测试仍用最近邻。
+data_dir = "data"
+run_dir = "runs/task3/vit81-affine"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "vit81_unshuffle_conv_mean_pool"
+embedding_dim = 128
+margin = 0.5
+batched_triplets = true
+validation_interval_batches = 500
+
+[training]
+sampling = "epoch_random"
+train_triplets = 30000
+affine_copies = 8
+batch_size = 128
+max_epochs = 60
+patience = 10
+learning_rate = 0.05
+learning_rate_decay = 0.99
+initial_momentum = 0.5
+maximum_momentum = 0.9
+momentum_ramp_epochs = 20
+weight_decay = 0.0005
+validation_triplets = 10000

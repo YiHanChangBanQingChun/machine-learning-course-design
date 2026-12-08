@@ -1,0 +1,29 @@
+# 任务 2 的 28×28 ViT 筛选组：检验 Transformer 骨干在低分辨率上的对比学习收益。
+data_dir = "data"
+run_dir = "runs/task2/vit28-affine"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "vit28_conv_mean_pool"
+embedding_dim = 128
+margin = 1.5
+matched_train_pairs = true
+batched_pairs = true
+pair_sampling = "fixed"
+# 每 500 个训练批验证一次，同时保留轮末验证。
+validation_interval_batches = 500
+
+[training]
+train_pairs = 30000
+affine_copies = 8
+batch_size = 128
+max_epochs = 60
+patience = 10
+learning_rate = 0.05
+learning_rate_decay = 0.99
+initial_momentum = 0.5
+maximum_momentum = 0.9
+momentum_ramp_epochs = 20
+weight_decay = 0.0005
+validation_pairs = 10000
+test_pairs = 10000

@@ -9,6 +9,8 @@ from ..common.figures import (
     BLUE, FIGURE_STYLE, RUST, diagram_arrow, diagram_node, encoder_canvas,
     finish_axis, plot_learning_curves, read_history, read_json, save_figure,
 )
+from ..task_t.figures import plot_encoder_figure
+from ..task_t.model import VIT_ARCHITECTURES
 
 DISTANCES = (("euclidean", "Euclidean (L2)"), ("manhattan", "Manhattan (L1)"))
 
@@ -21,6 +23,12 @@ def plot_architecture(output_dir: Path, architecture: str, embedding_dim: int) -
         architecture (str): 当前课程版或原尺寸版 CNN 布局。
         embedding_dim (int): 两支共享编码器的嵌入维数。
     """
+    if architecture in VIT_ARCHITECTURES:
+        plot_encoder_figure(
+            output_dir, architecture, embedding_dim, "contrastive_architecture",
+            "(a) Shared Vision Transformer encoder for image pairs",
+        )
+        return
     with rc_context(FIGURE_STYLE):
         projection = f"Flatten / FC\nL2 normalization\n{embedding_dim:,} features"
         figure, axis = encoder_canvas(architecture, projection, "(a) Shared CNN for one image")

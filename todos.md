@@ -18,6 +18,7 @@
 - [x] **任务 4 · 方式 2。** 固定初始学习率 `0.05`，比较 `weight_decay=1e-4` 与 `5e-4`，按 1,623 类验证准确率选优，同时观察验证交叉熵。2026-11-21 完成。[结果](AGENTS.md#任务-4--权重衰减补充对照)
 - [x] **任务 4 · 方式 2 更换 Transformer。** 复用 `5e-4` CNN 基线，固定 28×28、每类 12:4:4 划分、seed 42 和训练预算。对比轻量 ViT 的验证／测试准确率、交叉熵、参数量和耗时。2026-11-21 完成。[运行入口](src/omniglot_learning/task_t/cli.py) · [配置](configs/task-t/) · [结果](AGENTS.md#任务-4--方式-2-的-transformer-骨干对照)
 - [x] **任务 4 · 方式 1 的 Transformer 分类器。** 固定任务 4 方式 1 的字符划分、320 道验证题与 400 道 Lake 测试，用 81×81 ViT 做 964 类分类训练，再用分类头之前的特征做最近邻；对比读出方式与 CNN 基线。2026-12-07 完成，identity 读出 90.00%（360/400），ReLU 读出 85.75%（343/400），CNN 基线 71.75%（287/400）。[配置](configs/task-t/one-shot_vit81_unshuffle_affine.toml) · [运行脚本](script/run_task4_vit_mode1_mps.sh) · [结果](README.md#方式-1-的-transformer-分类器mac-m5)
+- [ ] **任务 2、3 · Transformer 骨干。** 保持任务 2 的对比损失与 margin 1.5、任务 3 的三元组损失与 margin 0.5、320 道验证题和最近邻测试不变，仅把共享 CNN 换成 81×81／28×28 轻量 ViT；任务 2 先跑 28×28 筛选再跑 81×81 主组，任务 3 的 ViT 组可选。旧 CNN 配置与检查点签名保持不变。[批跑入口](script/run_task23_vit_win11.ps1) · [配置](configs/task2/vit81_affine.toml) · [设计与预期](AGENTS.md#任务-23--transformer-骨干对照2026-12-08)
 - [x] **任务 4 · ViT 结构对照。** 固定原 ViT 的 seed 42 与 SGD 设置，分别试卷积入口和图块平均读出。以 6,492 张图的最佳验证正确数选优，同时记录第 20、40 轮验证准确率和单轮耗时。2026-11-21 完成验证对照。[配置与命令](README.md#vit-骨干对照) · [结果](AGENTS.md#vit-结构补充对照)
 
 ### ViT · 28×28 补充实验

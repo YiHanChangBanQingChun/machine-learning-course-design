@@ -9,6 +9,8 @@ from ..common.figures import (
     BLUE, FIGURE_STYLE, diagram_arrow, diagram_node, encoder_canvas, finish_axis,
     plot_epoch_series, plot_learning_curves, read_history, read_json, save_figure,
 )
+from ..task_t.figures import plot_encoder_figure
+from ..task_t.model import VIT_ARCHITECTURES
 
 
 def plot_batch_validation(output_dir: Path, rows: list[dict[str, str]], validation: dict) -> None:
@@ -44,6 +46,12 @@ def plot_architecture(output_dir: Path, architecture: str, embedding_dim: int) -
         architecture (str): 共享 CNN 的输入尺寸和层布局。
         embedding_dim (int): 每支编码器的嵌入宽度。
     """
+    if architecture in VIT_ARCHITECTURES:
+        plot_encoder_figure(
+            output_dir, architecture, embedding_dim, "triplet_architecture",
+            "(a) Shared Vision Transformer encoder for triplets",
+        )
+        return
     with rc_context(FIGURE_STYLE):
         projection = f"Flatten / FC\nL2 normalization\n{embedding_dim:,} features"
         figure, axis = encoder_canvas(architecture, projection, "(a) Shared CNN for one image")

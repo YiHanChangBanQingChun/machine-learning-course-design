@@ -187,6 +187,15 @@ $runner = '.\script\run_task23_optimization_win11.ps1'
 
 任务 2 的精修组把训练上限设为 60 轮、早停耐心 12 轮；任务 3 各精修组同样 60 轮上限、耐心 12 轮。旧配置的归档字段和检查点签名保持不变：任务 2 仅在 `pair_sampling = "epoch_random"` 时记录该字段，任务 3 仅在 `validation_interval_batches` 非零时记录。任务 2 的 `history.csv` 增加 `pair_sampling_seconds`，任务 3 的 `history.csv` 增加 `intra_validation_seconds`；两任务都可用 `batch_validation.csv` 和 `metrics.json` 的 `best_batch` 定位所选权重，任务 3 新增轮内验证图。
 
+**2026-12-08 回填结果。** 三个默认组都已完成训练、评估和出图。任务 2 的逐轮重采样组和第 2 组权重衰减分别为 317/400（79.25%）和 316/400（79.00%），均低于固定池的 326/400；两者的最佳权重仍在第 1 轮，第 2 轮起验证回落到 63–70%。逐题 McNemar p 分别为 0.2529 和 0.2203，差异不显著。任务 3 的轮内验证组为 352/400（88.00%）、验证 266/320（83.125%），比旧 75k 组的 349/400 多 3 题，逐题 p=0.7608；最佳权重首次落在第 24 轮内的累计 122,620 批。任务 2 仍低于任务 1 的 332/400（83.00%）。说明任务 2 的瓶颈不是配对复用或权重衰减，而是对比损失 + CNN 骨干的表征质量；任务 3 的轮内验证方向可复验。
+
+对照表：
+
+| 运行目录 | 配置 | 最佳验证 | 正式测试 | 训练状态 | 相对旧归档 |
+| --- | --- | ---: | ---: | --- | --- |
+| `task23-refinement-win11/seed-42/task2-150k-affine-epoch-random/run_20261207-060813` | 150k＋8、逐轮重采样、每 1,319 批验证 | 73.44%（235），第 1 轮最佳批次 9,233 | 79.25%（317） | 第 13 轮早停；19,157 秒 | 固定池 326/400；仅新组对 20、仅旧组对 29，p=0.2529 |
+| `.../task2-150k-affine-epoch-random-wd5e4/run_20261207-215800` | 同上 + wd 5e-4 | 75.31%（241），最佳批次 5,276 | 79.00%（316） | 第 13 轮早停；19,535 秒 | 仅新组对 22、仅旧组对 32，p=0.2203 |
+| `.../task3-75k-affine-batch-validation/run_20261207-112811` | 75k＋8、间隔 0.5、每 1,318 批验证 | 83.125%（266），第 24 轮内批次 122,620 | 88.00%（352） | 第 36 轮早停；37,756 秒 | 旧 75k 组 349/400；仅新组对 23、仅旧组对 20，p=0.7608 |
 ```powershell
 Set-Location 'D:\remote_dev\machine-learning-course-design'
 git switch codex/task1-rtx2050
@@ -202,6 +211,28 @@ $runner = '.\script\run_task23_refinement_win11.ps1'
 Win11 不能直连 GitHub 时，用增量 bundle 快进：Mac 侧 `git bundle create /tmp/mlcd.bundle <旧提交>..codex/task1-rtx2050` 并 `scp` 到 Win11，Windows 侧 `git fetch D:\remote_dev\mlcd.bundle codex/task1-rtx2050` 后 `git merge --ff-only FETCH_HEAD`。2026-12-07 已用这种方式把 Win11 分支从 9c5e183 快进到 d7cb2c8，并在 Win11 上核对 `run_task23_refinement_win11.ps1 -List` 正常列出六个组合。
 
 
+### Win11 任务 2、3 的 Transformer 骨干对照
+
+2026-12-08 回填的精修结果说明，任务 2 的逐轮重采样和权重衰减没有超过固定池（317／316 对 326），任务 2 仍低于任务 1（81.50% 对 83.00%），而任务 3 的轮内验证已到 352/400（88.00%）。任务 4 方式 1 使用同一套 81×81 unshuffle ViT 编码器做分类训练＋特征最近邻达到 90.00%（另一协议）。因此本批为任务 2、3 增加可选的 Transformer 骨干：保持任务 2 的对比损失与 margin 1.5、任务 3 的三元组损失与 margin 0.5、320 道验证题、400 道 Lake 测试和最近邻测试不变，只更换共享编码器。
+
+实现保持旧接口不变：`ContrastiveSiamese` 与 `TripletNetwork` 在 ViT 布局下使用 `VisionTransformerBackbone`，否则沿用原 CNN 骨干；任务 2／3 配置的 `architecture` 允许受支持的 ViT 布局，`image_size` 自动解析，ViT 的 `embedding_dim` 固定为 128；任务 2／3 的架构图在 ViT 时改用共享编码器图。旧 CNN 配置的快照和检查点签名不变，全量 115 项测试通过。[任务 2 ViT 配置](configs/task2/vit81_affine.toml) · [28×28 筛选配置](configs/task2/vit28_affine.toml) · [任务 3 ViT 配置](configs/task3/vit81_affine.toml)
+
+| 组合 | 编码器与训练规模 | 目的 | 预计轮时／总时 |
+| --- | --- | --- | ---: |
+| `task2-vit28-affine` | 28×28 ViT，30k＋8 固定配对，60 轮上限、耐心 10，每 500 批轮内验证 | 低成本筛选 Transformer 对比学习是否值得扩展到 81×81 | 约 2–4 分钟／2–4 小时 |
+| `task2-vit81-affine` | 81×81 unshuffle ViT，其余同上，目标超过任务 1 的 332/400 | 任务 2 主组 | 约 5–10 分钟／5–10 小时 |
+| `task3-vit81-affine`（可选） | 81×81 unshuffle ViT，30k＋8 逐轮重采样三元组，margin 0.5，60 轮上限、耐心 10 | 任务 3 的 ViT 对照组 | 约 8–15 分钟／8–15 小时 |
+
+三组共用 seed 42、batch 128、学习率 0.05、每轮 ×0.99、动量 0.5→0.9、权重衰减 5e-4。默认批次目录 `runs/reproduction/task23-vit-win11/seed-42/`，入口为 [script/run_task23_vit_win11.ps1](script/run_task23_vit_win11.ps1)，默认先跑 28×28 筛选组、再跑 81×81 主组。28×28 组先与任务 2 CNN 的验证 69.38%（222/320）比较：若明显更低，可只保留诊断记录并取消 81×81 主组；81×81 组以 320 道验证题选模，正式测试用于回填。
+
+```powershell
+$runner = '.\script\run_task23_vit_win11.ps1'
+& $runner -List
+& $runner                                    # 默认：task2-vit28-affine → task2-vit81-affine
+& $runner -Case task2-vit28-affine           # 只跑 28×28 筛选
+& $runner -Case task2-vit81-affine           # 直接跑 81×81 主组
+& $runner -Case task3-vit81-affine           # 可选的任务 3 ViT 组
+```
 ### 多种子复测与配对统计
 
 在项目根目录运行批处理，按原配置补齐任务 2 的 30k／90k、任务 3 的固定随机间隔 0.2／0.5，以及任务 4 方式 1 的两档权重衰减。批处理在 Mac MPS 上依次执行训练、正式测试和制图，沿用历史 seed 42 及任务 3 的 seed 43 归档。十组新增运行和三阶段日志写入 `runs/course-seed-repeat/`。中断后可用相同命令续接已保存的检查点。

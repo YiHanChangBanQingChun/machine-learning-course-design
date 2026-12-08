@@ -7,6 +7,7 @@ import tomllib
 
 from ..common.backbone import ARCHITECTURE_IMAGE_SIZES
 from ..common.config import resolve_config_path
+from ..task_t.model import FEATURE_DIM, VIT_ARCHITECTURES, vit_image_size
 
 
 def validate_margin(margin: float) -> None:
@@ -158,6 +159,8 @@ class TripletConfig:
         Returns:
             int: 正方形输入的边长，单位为像素。
         """
+        if self.architecture in VIT_ARCHITECTURES:
+            return vit_image_size(self.architecture)
         size = ARCHITECTURE_IMAGE_SIZES[self.architecture]
         return size
 
@@ -200,8 +203,11 @@ def load_triplet_config(path: Path, project_root: Path) -> TripletConfig:
     for field_name in ("data_dir", "run_dir"):
         settings[field_name] = (project_root / settings[field_name]).resolve()
     config = TripletConfig(training=training, **settings)
-    if config.architecture not in {"spatial28", "paper81", "paper105"}:
-        raise ValueError("任务 3 的 architecture 需要是 spatial28、paper81 或 paper105")
+    allowed_architectures = {"spatial28", "paper81", "paper105", *VIT_ARCHITECTURES}
+    if config.architecture not in allowed_architectures:
+        raise ValueError("任务 3 的 architecture 需要是课程 CNN、论文 CNN 或受支持的 ViT 布局")
+    if config.architecture in VIT_ARCHITECTURES and config.embedding_dim != FEATURE_DIM:
+        raise ValueError(f"ViT 布局的 embedding_dim 需要是 {FEATURE_DIM}")
     if config.device not in {"auto", "cpu", "mps", "cuda"}:
         raise ValueError("device 需要是 auto、cpu、mps 或 cuda")
     if type(config.seed) is not int or config.seed < 0:
