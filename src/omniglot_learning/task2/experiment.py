@@ -135,12 +135,18 @@ def evaluate_pair_loss(
     return mean_loss
 
 
+# 挖掘编码只做前向，批大小可以小于训练批，降低 4 GB 显存上的峰值占用。
+MINING_ENCODE_BATCH_SIZE = 32
+
+
+@torch.inference_mode()
 def encode_image_indices(
     model: ContrastiveSiamese, corpus: Corpus, image_indices: list[int], batch_size: int, device: torch.device,
 ) -> torch.Tensor:
     """按传入的图像索引顺序缓存嵌入，调用方先切换到评估模式。
 
     缓存用于筛选负例候选。实际训练会重新编码所选图像并反向传播。
+    全程使用推理模式，避免为每个批次保留激活图；每批编码后立即回传 CPU。
 
     Args:
         model (ContrastiveSiamese): 已处于评估模式的共享编码器。
@@ -156,7 +162,7 @@ def encode_image_indices(
     for start in range(0, len(image_indices), batch_size):
         indices = image_indices[start:start + batch_size]
         images = corpus.images[indices].to(device)
-        embedding_batches.append(model.encode(images))
+        embedding_batches.append(model.encode(images).cpu())
     embeddings = torch.cat(embedding_batches, dim=0)
     return embeddings
 
@@ -427,10 +433,12 @@ class ContrastiveExperiment:
                 for row, image_index in enumerate(train_image_indices):
                     image_rows[image_index] = row
                 model.eval()
+                if self.device.type == "cuda":
+                    # 批量配对缓存占着显存，编码前先释放上一轮留下的临时块。
+                    torch.cuda.empty_cache()
                 embeddings = encode_image_indices(
-                    model, corpus, train_image_indices, settings.batch_size, self.device,
+                    model, corpus, train_image_indices, MINING_ENCODE_BATCH_SIZE, self.device,
                 )
-                embeddings = embeddings.cpu()
                 mining_seed = sampling_seed + 1
                 mined_records, requested_count, matched_count = mine_semi_hard_negative_pairs(
                     train, pairs.pair_records, embeddings, image_rows, config.margin,
