@@ -1,0 +1,18 @@
+# 81×81 上的间隔细扫：在 150k+8 固定池上只改间隔为 1.2。
+data_dir = "data"
+run_dir = "runs/task2_paper81/150k-affine-margin1.2"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "paper81"
+embedding_dim = 128
+margin = 1.2
+matched_train_pairs = true
+batched_pairs = true
+validation_interval_batches = 1319
+
+[training]
+train_pairs = 150000
+affine_copies = 8
+max_epochs = 60
+patience = 12

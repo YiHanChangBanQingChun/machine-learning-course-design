@@ -64,6 +64,16 @@ function Get-Task23RefinementExperiments {
     New-Task234Case -Name 'task3-135k-affine4' -Task 'task3' -Config 'paper81_135k_affine4' -Optional
 }
 
+function Get-Task23MetricExperiments {
+    # 保持 CNN＋对比/三元组损失，只改嵌入容量、间隔与困难负例挖掘。
+    New-Task234Case -Name 'task2-150k-affine-semi-hard' -Task 'task2' -Config 'paper81_affine_semi_hard' -BatchValidation
+    New-Task234Case -Name 'task2-150k-affine-semi-hard-window' -Task 'task2' -Config 'paper81_affine_semi_hard_window' -BatchValidation
+    New-Task234Case -Name 'task2-150k-affine-embed512' -Task 'task2' -Config 'paper81_affine_embed512' -BatchValidation
+    New-Task234Case -Name 'task2-150k-affine-margin12' -Task 'task2' -Config 'paper81_affine_margin12' -BatchValidation
+    New-Task234Case -Name 'task2-150k-affine-embed4096' -Task 'task2' -Config 'paper81_affine_embed4096' -BatchValidation -Optional
+    New-Task234Case -Name 'task3-75k-affine-mining-window' -Task 'task3' -Config 'paper81_mining_window' -BatchValidation
+}
+
 function Get-Task23ViTExperiments {
     # 先用 28×28 ViT 筛选对比学习是否可行，再跑 81×81 主组；任务 3 的 ViT 组可选。
     New-Task234Case -Name 'task2-vit28-affine' -Task 'task2' -Config 'vit28_affine' -BatchValidation
@@ -71,4 +81,4 @@ function Get-Task23ViTExperiments {
     New-Task234Case -Name 'task3-vit81-affine' -Task 'task3' -Config 'vit81_affine' -BatchValidation -Optional
 }
 
-Export-ModuleMember -Function Get-Task234Paper81Experiments, Get-Task23OptimizationExperiments, Get-Task23RefinementExperiments, Get-Task23ViTExperiments
+Export-ModuleMember -Function Get-Task234Paper81Experiments, Get-Task23OptimizationExperiments, Get-Task23RefinementExperiments, Get-Task23MetricExperiments, Get-Task23ViTExperiments

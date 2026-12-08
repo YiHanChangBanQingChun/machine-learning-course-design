@@ -1,0 +1,22 @@
+# 75k+8 上的挖掘窗口：第 2–20 轮混入半困难负例，之后恢复逐轮随机。
+# 挖掘按原始训练图的嵌入选负例，随后仍为选中三元组生成八份仿射副本。
+data_dir = "data"
+run_dir = "runs/task3_paper81/75k-affine-mining-window"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "paper81"
+embedding_dim = 128
+margin = 0.5
+batched_triplets = true
+validation_interval_batches = 1318
+
+[training]
+sampling = "semi_hard"
+mining_warmup_epochs = 1
+mining_fraction = 0.5
+mining_stop_epoch = 20
+train_triplets = 75000
+affine_copies = 8
+max_epochs = 60
+patience = 12

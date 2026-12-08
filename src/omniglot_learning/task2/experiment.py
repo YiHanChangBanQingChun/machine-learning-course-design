@@ -11,7 +11,7 @@ import torch
 
 from ..common.batches import BatchedTrainingPairs
 from ..common.config import TrainingConfig
-from ..common.data import build_episodes, load_data
+from ..common.data import Corpus, build_episodes, load_data
 from ..common.nearest_neighbor import DISTANCE_METRICS, evaluate_nearest_neighbors
 from ..common.pairs import PairDataset
 from ..common.runtime import (
@@ -24,6 +24,7 @@ from ..common.runtime import (
     write_json,
 )
 from .config import ContrastiveConfig
+from .mining import mine_semi_hard_negative_pairs
 from .model import ContrastiveSiamese, contrastive_loss
 
 
@@ -134,6 +135,32 @@ def evaluate_pair_loss(
     return mean_loss
 
 
+def encode_image_indices(
+    model: ContrastiveSiamese, corpus: Corpus, image_indices: list[int], batch_size: int, device: torch.device,
+) -> torch.Tensor:
+    """按传入的图像索引顺序缓存嵌入，调用方先切换到评估模式。
+
+    缓存用于筛选负例候选。实际训练会重新编码所选图像并反向传播。
+
+    Args:
+        model (ContrastiveSiamese): 已处于评估模式的共享编码器。
+        corpus (Corpus): 预处理图像及其全局索引。
+        image_indices (list[int]): 要编码的非空图像索引列表。
+        batch_size (int): 每次编码的图像数上限。
+        device (torch.device): 编码器所在的设备。
+
+    Returns:
+        torch.Tensor: 按索引列表顺序排列的 FP32 图像嵌入。
+    """
+    embedding_batches = []
+    for start in range(0, len(image_indices), batch_size):
+        indices = image_indices[start:start + batch_size]
+        images = corpus.images[indices].to(device)
+        embedding_batches.append(model.encode(images))
+    embeddings = torch.cat(embedding_batches, dim=0)
+    return embeddings
+
+
 def checkpoint_signature(config: ContrastiveConfig, description: dict) -> dict:
     """记录会影响权重或选模的设置，供续训、评估和跨设备核验。
 
@@ -168,6 +195,12 @@ def checkpoint_signature(config: ContrastiveConfig, description: dict) -> dict:
         signature["validation_interval_batches"] = config.validation_interval_batches
     if config.pair_sampling != "fixed":
         signature["pair_sampling"] = config.pair_sampling
+    if config.pair_mining != "none":
+        signature["pair_mining"] = config.pair_mining
+        signature["mining_warmup_epochs"] = config.mining_warmup_epochs
+        signature["mining_fraction"] = config.mining_fraction
+        if config.mining_stop_epoch:
+            signature["mining_stop_epoch"] = config.mining_stop_epoch
     return signature
 
 
@@ -256,6 +289,14 @@ class ContrastiveExperiment:
             result["batched_pairs"] = True
         if config.validation_interval_batches:
             result["validation_interval_batches"] = config.validation_interval_batches
+        if config.pair_sampling != "fixed":
+            result["pair_sampling"] = config.pair_sampling
+        if config.pair_mining != "none":
+            result["pair_mining"] = config.pair_mining
+            result["mining_warmup_epochs"] = config.mining_warmup_epochs
+            result["mining_fraction"] = config.mining_fraction
+            if config.mining_stop_epoch:
+                result["mining_stop_epoch"] = config.mining_stop_epoch
         result["affine_copies"] = config.training.affine_copies
         result["effective_train_pairs"] = config.training.train_pairs * (1 + config.training.affine_copies)
         validation_episodes = build_episodes(validation, 16, config.seed + 2)
@@ -361,16 +402,51 @@ class ContrastiveExperiment:
             print(f"训练已结束，最佳轮次 {best_epoch}。", flush=True)
             return
 
-        def build_train_pairs(epoch: int) -> PairDataset:
+        def build_train_pairs(epoch: int) -> tuple[PairDataset, int, int]:
             """生成该轮的训练配对池；固定模式在各轮返回同一个种子。"""
-            return PairDataset(
-                corpus, train, settings.train_pairs, pair_sampling_seed(config, epoch), settings.affine_copies,
+            sampling_seed = pair_sampling_seed(config, epoch)
+            pairs = PairDataset(
+                corpus, train, settings.train_pairs, sampling_seed, settings.affine_copies,
                 cross_drawer_negatives=config.train_cross_drawer_negatives,
                 matched_pairs=config.matched_train_pairs,
             )
+            requested_count = 0
+            matched_count = 0
+            mining_active = (
+                config.pair_mining == "semi_hard"
+                and epoch > config.mining_warmup_epochs
+                and (config.mining_stop_epoch == 0 or epoch <= config.mining_stop_epoch)
+            )
+            if mining_active:
+                train_image_indices = []
+                for characters in train.alphabets.values():
+                    for drawings in characters.values():
+                        train_image_indices.extend(drawings.values())
+                train_image_indices.sort()
+                image_rows = {}
+                for row, image_index in enumerate(train_image_indices):
+                    image_rows[image_index] = row
+                model.eval()
+                embeddings = encode_image_indices(
+                    model, corpus, train_image_indices, settings.batch_size, self.device,
+                )
+                embeddings = embeddings.cpu()
+                mining_seed = sampling_seed + 1
+                mined_records, requested_count, matched_count = mine_semi_hard_negative_pairs(
+                    train, pairs.pair_records, embeddings, image_rows, config.margin,
+                    config.mining_fraction, mining_seed,
+                )
+                pairs = PairDataset(
+                    corpus, train, settings.train_pairs, sampling_seed, settings.affine_copies,
+                    pair_records=mined_records,
+                )
+            return pairs, requested_count, matched_count
 
-        # 固定模式只建一次配对池；逐轮重采样在每轮开始前重建并刷新仿射矩阵。
-        train_pairs = build_train_pairs(1) if config.pair_sampling == "fixed" else None
+        # 固定模式只建一次配对池；逐轮重采样或挖掘在每轮开始前重建并刷新仿射矩阵。
+        if config.pair_sampling == "fixed" and config.pair_mining == "none":
+            train_pairs, mining_requested, mining_matched = build_train_pairs(1)
+        else:
+            train_pairs, mining_requested, mining_matched = None, 0, 0
         validation_pairs = PairDataset(corpus, validation, settings.validation_pairs, config.seed + 1)
         validation_episodes = build_episodes(validation, 16, config.seed + 2)
         effective_pairs = settings.train_pairs * (1 + settings.affine_copies)
@@ -380,7 +456,7 @@ class ContrastiveExperiment:
             flush=True,
         )
         batched_pairs = None
-        if config.batched_pairs and config.pair_sampling == "fixed":
+        if config.batched_pairs and config.pair_sampling == "fixed" and config.pair_mining == "none":
             preparation_start = perf_counter()
             batched_pairs = BatchedTrainingPairs(train_pairs, self.device)
             environment["pair_batch_preparation_seconds"] = perf_counter() - preparation_start
@@ -420,9 +496,15 @@ class ContrastiveExperiment:
             learning_rate, momentum = set_schedule(optimizer, settings, epoch)
             intra_validation_seconds = 0.0
             pair_sampling_seconds = 0.0
-            if config.pair_sampling == "epoch_random":
+            mining_requested = 0
+            mining_matched = 0
+            rebuild_pairs = (
+                config.pair_sampling == "epoch_random"
+                or config.pair_mining == "semi_hard"
+            )
+            if rebuild_pairs:
                 sampling_start = perf_counter()
-                epoch_pairs = build_train_pairs(epoch)
+                epoch_pairs, mining_requested, mining_matched = build_train_pairs(epoch)
                 if config.batched_pairs:
                     # 图像库只上传一次，后续轮次只替换配对索引和仿射矩阵。
                     if batched_pairs is None:
@@ -475,6 +557,9 @@ class ContrastiveExperiment:
                 "train_seconds": train_seconds,
                 "pair_sampling_seconds": pair_sampling_seconds,
             }
+            if config.pair_mining != "none":
+                history_row["mining_requested"] = mining_requested
+                history_row["mining_matched"] = mining_matched
             state["history"].append(history_row)
             if epoch - best["best_epoch"] >= settings.patience:
                 state["stop_reason"] = "validation_patience"
@@ -566,6 +651,8 @@ class ContrastiveExperiment:
             metrics["best_batch"] = best["best_batch"]
         if config.pair_sampling != "fixed":
             metrics["pair_sampling"] = config.pair_sampling
+        if config.pair_mining != "none":
+            metrics["pair_mining"] = config.pair_mining
         metrics["validation_one_shot_accuracy"] = best["one_shot_accuracy"]
         metrics["completed_epochs"] = len(state["history"])
         metrics["stop_reason"] = state["stop_reason"]

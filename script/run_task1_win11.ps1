@@ -24,11 +24,12 @@ param(
     [switch]$Task234Paper81,
     [switch]$Task23Optimization,
     [switch]$Task23Refinement,
+    [switch]$Task23Metric,
     [switch]$Task23ViT
 )
 
 $ErrorActionPreference = 'Stop'
-$useTask234Catalog = $Task234Paper81 -or $Task23Optimization -or $Task23Refinement -or $Task23ViT
+$useTask234Catalog = $Task234Paper81 -or $Task23Optimization -or $Task23Refinement -or $Task23Metric -or $Task23ViT
 
 function Resolve-Python {
     param([string]$Requested)
@@ -207,7 +208,7 @@ function Invoke-ExperimentJob {
 if ($Followup -and $Refinement) {
     throw '-Followup 和 -Refinement 只能指定其中之一。'
 }
-$task234Batches = @($Task234Paper81, $Task23Optimization, $Task23Refinement, $Task23ViT) | Where-Object { $_ }
+$task234Batches = @($Task234Paper81, $Task23Optimization, $Task23Refinement, $Task23Metric, $Task23ViT) | Where-Object { $_ }
 if (($useTask234Catalog -and ($Followup -or $Refinement)) -or $task234Batches.Count -gt 1) {
     throw '每次只能指定一个实验批次。'
 }
@@ -221,6 +222,10 @@ if ($useTask234Catalog) {
     elseif ($Task23Refinement) {
         $experiments = @(Get-Task23RefinementExperiments)
         $defaultBatchDirectory = 'runs/reproduction/task23-refinement-win11'
+    }
+    elseif ($Task23Metric) {
+        $experiments = @(Get-Task23MetricExperiments)
+        $defaultBatchDirectory = 'runs/reproduction/task23-metric-win11'
     }
     elseif ($Task23ViT) {
         $experiments = @(Get-Task23ViTExperiments)

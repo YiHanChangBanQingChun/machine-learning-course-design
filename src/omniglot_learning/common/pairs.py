@@ -119,6 +119,7 @@ class PairDataset(Dataset):
     def __init__(
         self, corpus: Corpus, split: Split, count: int, seed: int, affine_copies: int = 0,
         *, cross_drawer_negatives: bool = False, matched_pairs: bool = False,
+        pair_records: list[PairRecord] | None = None,
     ) -> None:
         """生成原始图像对的索引，并为配置的副本保留索引。
 
@@ -130,6 +131,7 @@ class PairDataset(Dataset):
             affine_copies (int): 每个基础图像对附加的仿射副本数。
             cross_drawer_negatives (bool): 训练负对的两张图是否必须跨书写编号。
             matched_pairs (bool): 是否用 Koch 的共享锚图方案同时构造正负对。
+            pair_records (list[PairRecord] | None): 预先选好的基础配对；提供时跳过随机采样。
 
         Raises:
             ValueError: 配对数、副本数或采样选项的组合无效。
@@ -142,8 +144,14 @@ class PairDataset(Dataset):
             raise ValueError("跨书写编号负对只能用于训练集")
         if cross_drawer_negatives and matched_pairs:
             raise ValueError("共享锚图采样已让正负对都跨书写编号")
+        if pair_records is not None and (cross_drawer_negatives or matched_pairs):
+            raise ValueError("已提供 pair_records 时不能再指定采样选项")
         self.corpus = corpus
-        if matched_pairs:
+        if pair_records is not None:
+            if len(pair_records) != count:
+                raise ValueError("提供的记录数必须与基础图像对数量一致")
+            self.pair_records = list(pair_records)
+        elif matched_pairs:
             self.pair_records = _sample_matched_pairs(split, count, seed)
         else:
             self.pair_records = _sample_pairs(split, count, seed, cross_drawer_negatives=cross_drawer_negatives)

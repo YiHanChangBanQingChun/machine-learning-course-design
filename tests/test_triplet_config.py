@@ -57,8 +57,24 @@ class TripletConfigTests(unittest.TestCase):
                         new_signature = checkpoint_signature(new_config, {"sha256": "fixture"})
                         self.assertNotEqual(new_signature, signature)
 
-    def test_mining_rejects_affine_copies(self) -> None:
-        """训练图若会随机变形，缓存中的距离无法确定该组的训练难度。"""
-        training = TripletTrainingConfig(sampling="semi_hard", affine_copies=1)
-        with self.assertRaisesRegex(ValueError, "affine_copies"):
+    def test_mining_allows_affine_copies_with_original_image_screening(self) -> None:
+        """半困难筛选按原始训练图距离进行，仿射副本仍可附加在选中三元组上。"""
+        training = TripletTrainingConfig(sampling="semi_hard", affine_copies=8)
+        training.validate()
+
+    def test_mining_stop_epoch_requires_a_valid_window(self) -> None:
+        """停止轮次必须晚于热身轮次，且只在半困难组进入归档。"""
+        training = TripletTrainingConfig(
+            sampling="semi_hard", mining_warmup_epochs=5, mining_stop_epoch=5,
+        )
+        with self.assertRaisesRegex(ValueError, "mining_stop_epoch"):
             training.validate()
+        windowed = TripletTrainingConfig(
+            sampling="semi_hard", mining_warmup_epochs=1, mining_stop_epoch=20,
+        )
+        windowed.validate()
+        self.assertEqual(windowed.checkpoint_settings()["mining_stop_epoch"], 20)
+        default = TripletTrainingConfig(sampling="semi_hard")
+        self.assertNotIn("mining_stop_epoch", default.checkpoint_settings())
+        random_sampling = TripletTrainingConfig(sampling="epoch_random", mining_stop_epoch=20)
+        self.assertNotIn("mining_stop_epoch", random_sampling.checkpoint_settings())

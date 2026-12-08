@@ -46,6 +46,7 @@ class TripletTrainingConfig:
         sampling (str): 固定随机、逐轮随机或逐轮混入半困难负例。
         mining_warmup_epochs (int): 半困难组开始挖掘前的随机训练轮数。
         mining_fraction (float): 热身后每轮尝试更换负例的基础三元组比例。
+        mining_stop_epoch (int): 停止挖掘的轮次上限，0 表示热身后一直挖掘。
     """
 
     train_triplets: int = 30000
@@ -64,6 +65,7 @@ class TripletTrainingConfig:
     sampling: str = "fixed_random"
     mining_warmup_epochs: int = 5
     mining_fraction: float = 0.5
+    mining_stop_epoch: int = 0
 
     def validate(self) -> None:
         """启动前检查三元组采样策略、训练预算和优化参数。
@@ -93,14 +95,16 @@ class TripletTrainingConfig:
             raise ValueError("sampling 需要是 fixed_random、epoch_random 或 semi_hard")
         if type(self.mining_warmup_epochs) is not int or self.mining_warmup_epochs < 0:
             raise ValueError("mining_warmup_epochs 需要是非负整数")
+        if type(self.mining_stop_epoch) is not int or self.mining_stop_epoch < 0:
+            raise ValueError("mining_stop_epoch 需要是非负整数")
+        if self.sampling == "semi_hard" and self.mining_stop_epoch:
+            if self.mining_stop_epoch <= self.mining_warmup_epochs:
+                raise ValueError("mining_stop_epoch 需要大于 mining_warmup_epochs")
         fraction = self.mining_fraction
         if isinstance(fraction, bool) or not isinstance(fraction, (int, float)):
             raise ValueError("mining_fraction 需要是 (0, 1] 内的有限数值")
         if not 0 < fraction <= 1:
             raise ValueError("mining_fraction 需要是 (0, 1] 内的有限数值")
-        if self.sampling == "semi_hard" and self.affine_copies > 0:
-            # 挖掘按原始训练图的嵌入选负例，仿射会改变用于筛选的距离。
-            raise ValueError("semi_hard 采样需要设置 affine_copies = 0")
 
     def checkpoint_settings(self) -> dict:
         """返回影响训练的参数，供配置归档和检查点签名使用。
@@ -115,6 +119,9 @@ class TripletTrainingConfig:
         if self.sampling != "semi_hard":
             del values["mining_warmup_epochs"]
             del values["mining_fraction"]
+            del values["mining_stop_epoch"]
+        elif self.mining_stop_epoch == 0:
+            del values["mining_stop_epoch"]
         if self.sampling == "fixed_random":
             del values["sampling"]
         return values

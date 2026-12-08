@@ -239,6 +239,8 @@ class TripletExperiment:
         if settings.sampling == "semi_hard":
             result["mining_warmup_epochs"] = settings.mining_warmup_epochs
             result["mining_fraction"] = settings.mining_fraction
+            if settings.mining_stop_epoch:
+                result["mining_stop_epoch"] = settings.mining_stop_epoch
         validation_episodes = build_episodes(validation, 16, config.seed + 2)
         test_episodes = build_episodes(test, 20, config.seed)
         result["validation_trials"] = sum(len(episode.query_indices) for episode in validation_episodes)
@@ -289,7 +291,12 @@ class TripletExperiment:
         records = sample_triplets(train, settings.train_triplets, sampling_seed)
         requested_count = 0
         matched_count = 0
-        if settings.sampling == "semi_hard" and epoch > settings.mining_warmup_epochs:
+        mining_active = (
+            settings.sampling == "semi_hard"
+            and epoch > settings.mining_warmup_epochs
+            and (settings.mining_stop_epoch == 0 or epoch <= settings.mining_stop_epoch)
+        )
+        if mining_active:
             train_image_indices = []
             for characters in train.alphabets.values():
                 for drawings in characters.values():

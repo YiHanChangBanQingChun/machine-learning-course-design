@@ -46,6 +46,11 @@ class ContrastiveConfig:
         validation_interval_batches (int): 轮内验证的批次间隔，0 表示只在轮末验证。
         pair_sampling (str): 训练配对采样方式，fixed 表示整个运行复用同一批配对，
             epoch_random 表示每轮用新的种子重新采样配对和仿射副本。
+        pair_mining (str): 异类对挖掘方式，none 表示随机负例，semi_hard 表示
+            热身后按距离把部分负例换成仍在间隔内的半困难候选。
+        mining_warmup_epochs (int): 半困难组开始挖掘前的随机训练轮数。
+        mining_fraction (float): 热身后每轮尝试更换的异类对比例。
+        mining_stop_epoch (int): 停止挖掘的轮次上限，0 表示热身后一直挖掘。
     """
 
     data_dir: Path
@@ -63,6 +68,10 @@ class ContrastiveConfig:
     batched_pairs: bool = False
     validation_interval_batches: int = 0
     pair_sampling: str = "fixed"
+    pair_mining: str = "none"
+    mining_warmup_epochs: int = 5
+    mining_fraction: float = 0.5
+    mining_stop_epoch: int = 0
 
     @property
     def image_size(self) -> int:
@@ -93,6 +102,13 @@ class ContrastiveConfig:
             del values["validation_interval_batches"]
         if self.pair_sampling == "fixed":
             del values["pair_sampling"]
+        if self.pair_mining == "none":
+            del values["pair_mining"]
+            del values["mining_warmup_epochs"]
+            del values["mining_fraction"]
+            del values["mining_stop_epoch"]
+        elif self.mining_stop_epoch == 0:
+            del values["mining_stop_epoch"]
         return values
 
 
@@ -138,5 +154,19 @@ def load_contrastive_config(path: Path, project_root: Path) -> ContrastiveConfig
         raise ValueError("validation_interval_batches 需要是非负整数")
     if config.pair_sampling not in ("fixed", "epoch_random"):
         raise ValueError("pair_sampling 需要是 fixed 或 epoch_random")
+    if config.pair_mining not in ("none", "semi_hard"):
+        raise ValueError("pair_mining 需要是 none 或 semi_hard")
+    if type(config.mining_warmup_epochs) is not int or config.mining_warmup_epochs < 0:
+        raise ValueError("mining_warmup_epochs 需要是非负整数")
+    if type(config.mining_stop_epoch) is not int or config.mining_stop_epoch < 0:
+        raise ValueError("mining_stop_epoch 需要是非负整数")
+    if config.pair_mining == "semi_hard" and config.mining_stop_epoch:
+        if config.mining_stop_epoch <= config.mining_warmup_epochs:
+            raise ValueError("mining_stop_epoch 需要大于 mining_warmup_epochs")
+    fraction = config.mining_fraction
+    if isinstance(fraction, bool) or not isinstance(fraction, (int, float)):
+        raise ValueError("mining_fraction 需要是 (0, 1] 内的有限数值")
+    if not 0 < fraction <= 1:
+        raise ValueError("mining_fraction 需要是 (0, 1] 内的有限数值")
     validate_margin(config.margin)
     return config

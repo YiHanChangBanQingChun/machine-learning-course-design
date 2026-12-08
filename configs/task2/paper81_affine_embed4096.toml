@@ -1,0 +1,18 @@
+# 与 150k+8 基线相同，嵌入宽度对齐任务 1 的 4096 维特征层。
+data_dir = "data"
+run_dir = "runs/task2_paper81/150k-affine-embed4096"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "paper81"
+embedding_dim = 4096
+margin = 1.5
+matched_train_pairs = true
+batched_pairs = true
+validation_interval_batches = 1319
+
+[training]
+train_pairs = 150000
+affine_copies = 8
+max_epochs = 60
+patience = 12
