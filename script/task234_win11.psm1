@@ -65,6 +65,9 @@ function Get-Task23RefinementExperiments {
 }
 
 function Get-Task23MetricExperiments {
+    # 显式点名才运行这两个配对规则对照，保留旧批次默认清单。
+    New-Task234Case -Name 'task2-matched-control' -Task 'task2' -Config 'paper81_affine_matched_control' -BatchValidation -Optional
+    New-Task234Case -Name 'task2-matched-active' -Task 'task2' -Config 'paper81_affine_matched_active' -BatchValidation -Optional
     # 保持 CNN＋对比/三元组损失，只改嵌入容量、间隔与困难负例挖掘。
     New-Task234Case -Name 'task2-150k-affine-semi-hard' -Task 'task2' -Config 'paper81_affine_semi_hard' -BatchValidation
     New-Task234Case -Name 'task2-150k-affine-semi-hard-window' -Task 'task2' -Config 'paper81_affine_semi_hard_window' -BatchValidation

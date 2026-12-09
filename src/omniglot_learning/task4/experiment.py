@@ -474,6 +474,31 @@ class ClassificationExperiment:
         torch.save(state, temporary_path)
         temporary_path.replace(self.checkpoint_path)
 
+    def compare_validation_readouts(self) -> dict:
+        """固定归档最佳 CNN 权重和验证题，比较 ReLU 前后的归一化特征。
+
+        仅诊断方式 1。每种读出都用欧氏最近邻，不写回原检查点或测试结果。
+        """
+        config = self.config
+        if config.protocol != "one-shot":
+            raise ValueError("最近邻读出对照只适用于任务 4 方式 1")
+        corpus, train, validation, test = load_classification_data(
+            config.data_dir, config.image_size, config.protocol,
+        )
+        description = describe_data(corpus, (train, validation, test))
+        class_names = build_class_names(train)
+        signature = self._checkpoint_signature(description, class_names)
+        state = self._read_checkpoint(signature)
+        model = self._build_model(len(class_names))
+        model.load_state_dict(state["best_model"])
+        model.to(self.device)
+        result = {}
+        for name, activation in (("relu", True), ("identity", False)):
+            model.encode_activation = activation
+            metrics, _ = self._evaluate_split(model, corpus, validation, class_names)
+            result[name] = {"correct": metrics["correct"], "trial_count": metrics["trial_count"]}
+        return result
+
     def evaluate(self) -> dict:
         """用验证最优权重评估独立测试集，写出汇总指标和逐样本预测。
 

@@ -42,6 +42,7 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     train = commands.add_parser("train", help="训练分类网络并选择验证准确率最高的权重")
     train.add_argument("--resume", action="store_true", help="从最近一个完整轮次继续训练")
     commands.add_parser("evaluate", help="用验证选出的权重评测留出的测试集")
+    commands.add_parser("compare-validation-readouts", help="方式 1 固定权重比较 ReLU 前后的验证最近邻")
     figures = commands.add_parser("figures", help="从已保存的运行记录导出 SVG 和 PNG")
     figures.add_argument("--architecture-only", type=Path, metavar="OUTPUT_DIR", help="按所选配置单独导出结构图到指定目录")
     return parser
@@ -111,7 +112,10 @@ def main(argv: list[str] | None = None, *, prog: str | None = None) -> None:
         if arguments.command == "train":
             experiment.train(resume=arguments.resume)
             return
-        result = experiment.evaluate()
+        if arguments.command == "compare-validation-readouts":
+            result = experiment.compare_validation_readouts()
+        else:
+            result = experiment.evaluate()
     print(json.dumps(result, indent=2, ensure_ascii=False))
 
 

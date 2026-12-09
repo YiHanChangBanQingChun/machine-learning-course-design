@@ -419,7 +419,7 @@ class ContrastiveExperiment:
             requested_count = 0
             matched_count = 0
             mining_active = (
-                config.pair_mining == "semi_hard"
+                config.pair_mining != "none"
                 and epoch > config.mining_warmup_epochs
                 and (config.mining_stop_epoch == 0 or epoch <= config.mining_stop_epoch)
             )
@@ -443,6 +443,7 @@ class ContrastiveExperiment:
                 mined_records, requested_count, matched_count = mine_semi_hard_negative_pairs(
                     train, pairs.pair_records, embeddings, image_rows, config.margin,
                     config.mining_fraction, mining_seed,
+                    preserve_drawer=config.pair_mining == "matched_active",
                 )
                 pairs = PairDataset(
                     corpus, train, settings.train_pairs, sampling_seed, settings.affine_copies,
@@ -508,7 +509,7 @@ class ContrastiveExperiment:
             mining_matched = 0
             rebuild_pairs = (
                 config.pair_sampling == "epoch_random"
-                or config.pair_mining == "semi_hard"
+                or config.pair_mining != "none"
             )
             if rebuild_pairs:
                 sampling_start = perf_counter()

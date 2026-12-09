@@ -1067,3 +1067,19 @@ omniglot task5 figures
 ```
 
 默认读取 `runs/` 的历史归档与 `data/omniglot-py/`，输出到 `docs/report/`。可用 `--runs-dir`、`--data-dir`、`--output-dir` 指定位置，用 `--font-path` 指定 Times New Roman 文件或目录。输出含 SVG、300 dpi PNG、归档清单 CSV 和数值摘要 JSON。逐题统计可用 `omniglot task5 compare-predictions <基线归档> <对照归档>`。
+
+### CNN 配对规则与分类特征读出对照
+
+Win11 PowerShell 在项目根目录等待当前批次结束后运行。两组共用 81×81 CNN、150k 对、八份仿射、128 维、间隔 1.5、seed 42、每 1,319 批验证、60 轮上限和早停耐心 12。实验组从第 2 轮起对半数负例尝试挖掘，只在原第二书写编号内选间隔内的异类，失败时保留原对。以固定 320 题验证选模，同时记录最佳权重是否出现在挖掘之前。
+
+```powershell
+.\script\run_task23_metric_win11.ps1 -Case task2-matched-control,task2-matched-active
+```
+
+任务 4 方式 1 可在同一归档权重上比较 ReLU 前后特征，均用 L2 归一化和欧氏最近邻。命令只输出固定验证题的正确数。
+
+```powershell
+$run = Get-ChildItem runs/reproduction/task234-paper81-win11/seed-42/task4-one-shot-affine -Directory -Filter 'run_*' | Sort-Object Name | Select-Object -Last 1
+$env:PYTHONPATH = 'src'
+& D:\anaconda_env\omniglot-py311\python.exe -m omniglot_learning task4 --config configs/task4/paper81_affine.toml --protocol one-shot --amp --device cpu --run-dir $run.FullName compare-validation-readouts
+```

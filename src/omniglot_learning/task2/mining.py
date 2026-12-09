@@ -39,7 +39,7 @@ def _semi_hard_mask(
 ) -> torch.Tensor:
     """为一批锚图和同组候选计算对比损失下的半困难掩码。
 
-    异类对在欧氏距离低于间隔时才有梯度。半困难区间取 (0, margin)，
+    异类对在欧氏距离低于间隔时才有梯度。半困难条件取 d < margin，
     并排除锚图自身，避免把同类图当成负例。
     """
     anchor_indices = torch.tensor(anchor_rows, device=embeddings.device)
@@ -63,6 +63,7 @@ def mine_semi_hard_negative_pairs(
     margin: float,
     fraction: float,
     seed: int,
+    *, preserve_drawer: bool = False,
 ) -> tuple[list[PairRecord], int, int]:
     """对指定比例的异类对尝试替换第二张图，保留每条记录的第一张图和标签。
 
@@ -73,6 +74,7 @@ def mine_semi_hard_negative_pairs(
         image_rows (dict[int, int]): 训练图像索引到缓存行号的一一映射。
         margin (float): 对比损失的欧氏距离间隔。
         fraction (float): 尝试挖掘的异类对比例，实际尝试数向下取整。
+        preserve_drawer (bool): 在共享锚图配对中保留原负例书写编号，并排除整个锚字符。
         seed (int): 用于选取记录和随机抽取合格候选的独立种子。
 
     Returns:
@@ -96,10 +98,21 @@ def mine_semi_hard_negative_pairs(
     rng = random.Random(seed)
     selected_positions = rng.sample(negative_positions, attempts)
     candidates_by_anchor = _group_candidates_by_anchor(split)
+    # 跨编号时不能仅排除锚图本身。同一字符的不同写法都是正例。
+    character_by_image = {}
+    if preserve_drawer:
+        for alphabet, characters in split.alphabets.items():
+            for character, drawings in characters.items():
+                for image_index in drawings.values():
+                    character_by_image[image_index] = (alphabet, character)
+
     positions_by_candidates = {}
     for position in selected_positions:
         record = records[position]
-        candidates = candidates_by_anchor.get(record.image_index_1)
+        group_image = record.image_index_1
+        if preserve_drawer:
+            group_image = record.image_index_2
+        candidates = candidates_by_anchor.get(group_image)
         if candidates is None:
             continue
         if candidates not in positions_by_candidates:
@@ -121,8 +134,11 @@ def mine_semi_hard_negative_pairs(
             )
             eligible_rows = eligible.cpu().tolist()
             for position, eligible_candidates in zip(batch_positions, eligible_rows, strict=True):
+                record = records[position]
                 valid_indices = []
                 for image_index, is_eligible in zip(candidates, eligible_candidates, strict=True):
+                    if preserve_drawer and character_by_image[image_index] == character_by_image[record.image_index_1]:
+                        continue
                     if is_eligible:
                         valid_indices.append(image_index)
                 if valid_indices:

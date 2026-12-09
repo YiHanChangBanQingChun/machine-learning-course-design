@@ -47,7 +47,7 @@ class ContrastiveConfig:
         pair_sampling (str): 训练配对采样方式，fixed 表示整个运行复用同一批配对，
             epoch_random 表示每轮用新的种子重新采样配对和仿射副本。
         pair_mining (str): 异类对挖掘方式，none 表示随机负例，semi_hard 表示
-            热身后按距离把部分负例换成仍在间隔内的半困难候选。
+            热身后从锚图书写编号内筛选间隔内的异类。matched_active 在原负例书写编号内筛选。
         mining_warmup_epochs (int): 半困难组开始挖掘前的随机训练轮数。
         mining_fraction (float): 热身后每轮尝试更换的异类对比例。
         mining_stop_epoch (int): 停止挖掘的轮次上限，0 表示热身后一直挖掘。
@@ -154,13 +154,15 @@ def load_contrastive_config(path: Path, project_root: Path) -> ContrastiveConfig
         raise ValueError("validation_interval_batches 需要是非负整数")
     if config.pair_sampling not in ("fixed", "epoch_random"):
         raise ValueError("pair_sampling 需要是 fixed 或 epoch_random")
-    if config.pair_mining not in ("none", "semi_hard"):
-        raise ValueError("pair_mining 需要是 none 或 semi_hard")
+    if config.pair_mining not in ("none", "semi_hard", "matched_active"):
+        raise ValueError("pair_mining 需要是 none、semi_hard 或 matched_active")
+    if config.pair_mining == "matched_active" and not config.matched_train_pairs:
+        raise ValueError("matched_active 需要启用 matched_train_pairs，才能保留正负对的书写编号")
     if type(config.mining_warmup_epochs) is not int or config.mining_warmup_epochs < 0:
         raise ValueError("mining_warmup_epochs 需要是非负整数")
     if type(config.mining_stop_epoch) is not int or config.mining_stop_epoch < 0:
         raise ValueError("mining_stop_epoch 需要是非负整数")
-    if config.pair_mining == "semi_hard" and config.mining_stop_epoch:
+    if config.pair_mining != "none" and config.mining_stop_epoch:
         if config.mining_stop_epoch <= config.mining_warmup_epochs:
             raise ValueError("mining_stop_epoch 需要大于 mining_warmup_epochs")
     fraction = config.mining_fraction

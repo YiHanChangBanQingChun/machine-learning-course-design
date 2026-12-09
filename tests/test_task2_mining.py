@@ -77,6 +77,19 @@ class PairMiningTests(unittest.TestCase):
             self.assertNotEqual(mined.image_index_2, 10)
 
 
+    def test_matched_active_preserves_drawer_and_excludes_anchor_character(self) -> None:
+        """即使锚字符的另一写法距离为零，也只能从原负例编号的异类中选取。"""
+        self.embeddings[self.image_rows[20]] = self.embeddings[self.image_rows[10]]
+        records = [self.record] * 100
+        result, attempted, matched = mine_semi_hard_negative_pairs(
+            self.split, records, self.embeddings, self.image_rows, self.margin, 1.0,
+            seed=42, preserve_drawer=True,
+        )
+        self.assertEqual((attempted, matched), (100, 100))
+        selected = {record.image_index_2 for record in result}
+        self.assertEqual(selected, {21, 23, 24})
+
+
 class PairMiningConfigTests(unittest.TestCase):
     """检查半困难配置的归档字段和检查点签名。"""
 
