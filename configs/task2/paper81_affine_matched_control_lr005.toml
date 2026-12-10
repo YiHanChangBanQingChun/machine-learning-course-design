@@ -1,0 +1,22 @@
+# 与 matched-control 共用配对、增强和验证频率，只将 SGD 初始学习率减半。
+data_dir = "data"
+run_dir = "runs/task2_paper81/150k-affine-matched-control-lr005"
+seed = 42
+device = "auto"
+threads = 6
+architecture = "paper81"
+embedding_dim = 128
+margin = 1.5
+matched_train_pairs = true
+batched_pairs = true
+pair_mining = "none"
+mining_warmup_epochs = 1
+mining_fraction = 0.5
+validation_interval_batches = 1319
+
+[training]
+learning_rate = 0.005
+train_pairs = 150000
+affine_copies = 8
+max_epochs = 60
+patience = 12

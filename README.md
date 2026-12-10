@@ -1083,3 +1083,19 @@ $run = Get-ChildItem runs/reproduction/task234-paper81-win11/seed-42/task4-one-s
 $env:PYTHONPATH = 'src'
 & D:\anaconda_env\omniglot-py311\python.exe -m omniglot_learning task4 --config configs/task4/paper81_affine.toml --protocol one-shot --amp --device cpu --run-dir $run.FullName compare-validation-readouts
 ```
+
+#### 任务 2 首轮峰值复核与学习率对照
+
+Win11 PowerShell 在项目根目录运行。先用已完成的 CNN 权重复核原验证及等额字母表查询，指令只打印诊断结果。把下面的目录名换成 `task2-matched-active` 可复核挖掘组。
+
+```powershell
+$env:PYTHONPATH = 'src'
+$run = Get-ChildItem runs/reproduction/task23-metric-win11/seed-42/task2-matched-control -Directory -Filter 'run_*' | Sort-Object Name | Select-Object -Last 1
+& D:\anaconda_env\omniglot-py311\python.exe script/diagnose_task2_validation.py $run.FullName
+```
+
+新增训练复用上面的 0.01 随机配对基线，只将 SGD 初始学习率改为 0.005。按原 320 题选模，记录最佳轮、累计批次与同轮 L2／L1。最佳轮后移本身不足以说明准确率提高。脚本按新目录训练、评估和出图，重复相同命令可恢复。
+
+```powershell
+.\script\run_task23_metric_win11.ps1 -Case task2-matched-control-lr005
+```
