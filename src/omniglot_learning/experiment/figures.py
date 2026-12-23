@@ -24,7 +24,11 @@ VIEW_LABELS = {
 
 
 def plot_architecture(output_dir: Path, config: dict) -> None:
-    """按归档的输入尺寸、通道宽度和评分分支绘制网络结构图。"""
+    """按归档的输入尺寸、通道宽度和评分分支绘制网络结构图。
+    Args:
+        output_dir (Path): 图件输出目录。
+        config (dict): 已归档的模型与训练配置。
+    """
     image_size = config.get("image_size", IMAGE_SIZE)
     width = config["width"]
     middle_width = 2 * width
@@ -105,6 +109,12 @@ def plot_accuracy_bars(
     """用百分比画柱长，右侧标出正确数和分母。
 
     如果已锁定正式测试视图，用课程图的锈红色标出该设置。
+    Args:
+        output_dir (Path): 图件输出目录。
+        rows (list[tuple[str, int, int]]): 每项为标签、正确数和题目总数。
+        heading (str): 子图标题。
+        name (str): 不含扩展名的图件名称。
+        selected_label (str | None): 正式测试锁定的视图标签，用于高亮。
     """
     figure_height = max(2.15, 1.05 + 0.34 * len(rows))
     figure = Figure(figsize=(7.2, figure_height), layout="constrained")
@@ -130,7 +140,13 @@ def plot_accuracy_bars(
 
 
 def plot_archived_episode(run_dir: Path, output_dir: Path, data_dir: Path, image_size: int) -> None:
-    """从正式测试归档读取错例，只加载该题涉及的原始字符图。"""
+    """从正式测试归档读取错例，只加载该题涉及的原始字符图。
+    Args:
+        run_dir (Path): 运行归档目录。
+        output_dir (Path): 图件输出目录。
+        data_dir (Path): 原始图像数据根目录。
+        image_size (int): 绘制时归一化到的图像边长。
+    """
     archive = read_json(run_dir / "predictions.json")
     trial_index, trial = select_example_trial(archive["trials"])
     image_root = data_dir
@@ -160,6 +176,11 @@ def render_figures(run_dir: Path, data_dir: Path | None = None) -> Path:
 
     已完成的训练提供选模曲线、结构图和卷积核。视图对照及测试图
     仅在相应归档存在时绘制，因此探索组也可独立出图。
+    Args:
+        run_dir (Path): 运行归档目录。
+        data_dir (Path | None): 原始数据的新位置；省略时使用归档配置中的路径。
+    Returns:
+        Path: 本次图件的输出目录。
     """
     config = read_json(run_dir / "config.json")
     history = read_history(run_dir)

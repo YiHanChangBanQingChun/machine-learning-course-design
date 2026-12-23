@@ -84,7 +84,12 @@ def _plot_history(history_path: Path, output_dir: Path) -> None:
 
 
 def _plot_episode(predictions_path: Path, output_dir: Path, corpus_images: Tensor) -> None:
-    """用任务 1 归档中的输入图像及同类概率绘制代表测试题。"""
+    """用任务 1 归档中的输入图像及同类概率绘制代表测试题。
+    Args:
+        predictions_path (Path): 逐题预测归档路径。
+        output_dir (Path): 图件输出目录。
+        corpus_images (Tensor): 与归档索引对应的图像库张量。
+    """
     predictions = read_json(predictions_path)
     trial_index, trial = select_example_trial(predictions["trials"])
     query_image = corpus_images[trial["query_index"]]
@@ -96,7 +101,11 @@ def _plot_episode(predictions_path: Path, output_dir: Path, corpus_images: Tenso
 
 
 def _plot_conv1_filters(model: nn.Module, output_dir: Path) -> None:
-    """绘制 Koch 编码器第一层卷积的前 32 个核。"""
+    """绘制 Koch 编码器第一层卷积的前 32 个核。
+    Args:
+        model (nn.Module): 已加载最佳权重的孪生网络。
+        output_dir (Path): 图件输出目录。
+    """
     plot_conv1_filters(model.backbone.conv1.weight, output_dir)
 
 
@@ -178,7 +187,11 @@ def _plot_architecture(output_dir: Path, architecture: str) -> None:
     _diagram_node(axis, 67, 16, 14, 7.5, "Learned αⱼ\nweighted sum", fill="#f7f5ee")
     _diagram_arrow(axis, (81, 19.75), (84, 19.75))
     _diagram_node(axis, 84, 16, 15.5, 7.5, "Sigmoid\nSame-class p", fill="#f7f5ee")
-    axis.text(0.5, 3, "Training uses BCEWithLogitsLoss on the weighted sum. Testing selects the candidate with maximum p.", fontsize=9)
+    axis.text(
+        0.5, 3,
+        "Training uses BCEWithLogitsLoss on the weighted sum. Testing selects the candidate with maximum p.",
+        fontsize=9,
+    )
     _save_figure(figure, output_dir, "siamese_architecture")
 
 

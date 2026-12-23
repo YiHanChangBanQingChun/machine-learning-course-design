@@ -75,7 +75,13 @@ LEGACY_PRESETS = {
 
 
 def resolve_config_path(path: Path, project_root: Path) -> Path:
-    """在项目 configs 目录下兼容旧预设名，优先使用调用者指定的现有文件。"""
+    """在项目 configs 目录下兼容旧预设名，优先使用调用者指定的现有文件。
+    Args:
+        path (Path): 命令行指定的配置路径或旧预设文件名。
+        project_root (Path): 项目根目录，用于解析 configs 下的预设。
+    Returns:
+        Path: 实际使用的配置文件路径。
+    """
     if path.exists() or path.parent.resolve() != (project_root / "configs").resolve():
         return path
     relative_path = LEGACY_PRESETS.get(path.name)

@@ -3,8 +3,14 @@ import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { api, number, percent } from './format.js'
 
 const names = {
-  all: '全部图件', overview: '整体对照', task1: '任务 1', task2: '任务 2', task3: '任务 3',
-  task4: '任务 4', 'task-t': 'Transformer', paired: '逐题与错例',
+  all: '全部图件',
+  overview: '整体对照',
+  task1: '任务 1',
+  task2: '任务 2',
+  task3: '任务 3',
+  task4: '任务 4',
+  'task-t': 'Transformer',
+  paired: '逐题与错例',
 }
 const report = shallowRef(null)
 const error = ref('')
@@ -12,16 +18,39 @@ const group = ref('all')
 const chartId = ref('')
 const search = ref('')
 const showAll = ref(false)
-const charts = computed(() => (report.value?.charts ?? []).filter(chart => group.value === 'all' || chart.group === group.value))
-const active = computed(() => charts.value.find(chart => chart.id === chartId.value) ?? charts.value[0])
-const mainRuns = computed(() => report.value?.summary?.overview?.main_runs ?? [])
+// 按图组筛选已发布的图件。
+const charts = computed(() => {
+  const available = report.value && report.value.charts ? report.value.charts : []
+  return available.filter(chart => group.value === 'all' || chart.group === group.value)
+})
+const active = computed(() => {
+  const chosen = charts.value.find(chart => chart.id === chartId.value)
+  return chosen || charts.value[0]
+})
+const mainRuns = computed(() => {
+  if (report.value && report.value.summary && report.value.summary.overview) {
+    return report.value.summary.overview.main_runs || []
+  }
+  return []
+})
 const inventory = computed(() => {
   const query = search.value.trim().toLowerCase()
-  return (report.value?.inventory ?? []).filter(row => [row.archive, row.task, row.architecture, row.protocol]
-    .some(value => value?.toLowerCase().includes(query)))
+  const rows = report.value && report.value.inventory ? report.value.inventory : []
+  return rows.filter(row => [row.archive, row.task, row.architecture, row.protocol]
+    .some(value => value && value.toLowerCase().includes(query)))
 })
-const shown = computed(() => showAll.value ? inventory.value : inventory.value.slice(0, 10))
-const rate = value => value === '' || value == null ? '—' : percent(Number(value))
+const shown = computed(() => {
+  if (showAll.value) {
+    return inventory.value
+  }
+  return inventory.value.slice(0, 10)
+})
+const rate = value => {
+  if (value === '' || value === null || value === undefined) {
+    return '—'
+  }
+  return percent(Number(value))
+}
 const runNames = { 'Task 1': '任务 1', 'Task 2': '任务 2', 'Task 3': '任务 3' }
 
 async function load() {

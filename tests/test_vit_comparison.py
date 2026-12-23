@@ -17,7 +17,9 @@ class ViTComparisonTests(unittest.TestCase):
         self.addCleanup(temporary_directory.cleanup)
         self.archive_root = Path(temporary_directory.name)
 
-    def _archive(self, name: str, architecture: str, *, epoch_correct: tuple[int, ...] = (3246,), **config_changes) -> Path:
+    def _archive(
+        self, name: str, architecture: str, *, epoch_correct: tuple[int, ...] = (3246,), **config_changes,
+    ) -> Path:
         """构造闭集验证日志及该日志中最佳轮次的摘要。"""
         run_dir = self.archive_root / name
         run_dir.mkdir()

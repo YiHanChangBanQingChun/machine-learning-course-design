@@ -110,7 +110,10 @@ def plot_margin_results(output_dir: Path, results: list[dict]) -> None:
         axis.plot(margins, values, color=color, linestyle=line_style, label=label, marker=marker)
     # 每个间隔各用该运行选出的最佳轮次，两条线都取自同一个检查点。
     for row in results:
-        color = BLUE if row["distance_metric"] == "euclidean" else RUST
+        if row["distance_metric"] == "euclidean":
+            color = BLUE
+        else:
+            color = RUST
         axis.scatter(
             row["margin"], 100 * row["one_shot_accuracy"],
             facecolors="none", edgecolors=color, s=105, linewidths=1, zorder=4,
@@ -134,12 +137,18 @@ def render_figures(run_dir: Path, margin_runs: list[Path]) -> None:
     config = read_json(run_dir / "config.json")
     validation = read_json(run_dir / "validation.json")
     history = read_history(run_dir)
-    margin_results = read_margin_results([run_dir, *margin_runs]) if margin_runs else []
+    if margin_runs:
+        margin_results = read_margin_results([run_dir, *margin_runs])
+    else:
+        margin_results = []
     output_dir = run_dir / "figures"
     output_dir.mkdir(parents=True, exist_ok=True)
     plot_architecture(output_dir, config["architecture"], config["embedding_dim"])
     distance_metric = validation["distance_metric"]
-    color = BLUE if distance_metric == "euclidean" else RUST
+    if distance_metric == "euclidean":
+        color = BLUE
+    else:
+        color = RUST
     distance_labels = dict(DISTANCES)
     best_label = f" · {distance_labels[distance_metric]}"
     if "best_batch" in validation:
@@ -158,7 +167,12 @@ def render_figures(run_dir: Path, margin_runs: list[Path]) -> None:
 
 
 def plot_batch_validation(output_dir: Path, rows: list[dict[str, str]], validation: dict) -> None:
-    """用累计批次标出轮内和轮末验证，以及正式评估采用的检查点。"""
+    """用累计批次标出轮内和轮末验证，以及正式评估采用的检查点。
+    Args:
+        output_dir (Path): 图件输出目录。
+        rows (list[dict[str, str]]): 逐批次验证日志。
+        validation (dict): 按验证表现选出的检查点摘要。
+    """
     batches = [int(row["cumulative_train_batches"]) for row in rows]
     figure = Figure(figsize=(7.2, 3.65), layout="constrained")
     axis = figure.subplots()

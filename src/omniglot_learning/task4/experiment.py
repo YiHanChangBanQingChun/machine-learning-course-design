@@ -204,7 +204,12 @@ class ClassificationExperiment:
         return model
 
     def _build_optimizer(self, model: OmniglotClassifier) -> torch.optim.Optimizer:
-        """根据原任务 4 的 SGD 设置构造优化器。"""
+        """根据原任务 4 的 SGD 设置构造优化器。
+        Args:
+            model (OmniglotClassifier): 提供待更新参数的分类器。
+        Returns:
+            torch.optim.Optimizer: 绑定模型参数的 SGD 优化器。
+        """
         settings = self.config.training
         optimizer = torch.optim.SGD(
             model.parameters(), lr=settings.learning_rate,
@@ -213,18 +218,36 @@ class ClassificationExperiment:
         return optimizer
 
     def _set_schedule(self, optimizer: torch.optim.Optimizer, epoch: int) -> tuple[float, float | None]:
-        """设置本轮学习率和动量，供训练与日志共用。"""
+        """设置本轮学习率和动量，供训练与日志共用。
+        Args:
+            optimizer (torch.optim.Optimizer): 本轮使用的优化器。
+            epoch (int): 从 1 开始的训练轮次。
+        Returns:
+            tuple[float, float | None]: 本轮学习率与动量，AdamW 下动量为 None。
+        """
         learning_rate, momentum = set_schedule(optimizer, self.config.training, epoch)
         return learning_rate, momentum
 
     def _make_training_loader(self, dataset: ClassificationDataset, epoch: int) -> DataLoader:
-        """为当前轮创建训练加载器，每轮完整遍历训练样本。"""
+        """为当前轮创建训练加载器，每轮完整遍历训练样本。
+        Args:
+            dataset (ClassificationDataset): 训练集图像与类别编号。
+            epoch (int): 从 1 开始的训练轮次。
+        Returns:
+            DataLoader: 按本轮种子打乱后的训练加载器。
+        """
         seed = self.config.seed + 1000 + epoch
         loader = make_loader(dataset, self.config.training, seed, shuffle=True)
         return loader
 
     def _checkpoint_signature(self, description: dict, class_names: tuple[str, ...]) -> dict:
-        """生成训练、续训和测试共同校验的检查点签名。"""
+        """生成训练、续训和测试共同校验的检查点签名。
+        Args:
+            description (dict): 数据划分指纹与类别数量描述。
+            class_names (tuple[str, ...]): 分类头对应的类别名称。
+        Returns:
+            dict: 用于核对检查点兼容性的签名。
+        """
         signature = checkpoint_signature(self.config, description, class_names)
         return signature
 
@@ -478,7 +501,11 @@ class ClassificationExperiment:
         """固定归档最佳 CNN 权重和验证题，比较 ReLU 前后的归一化特征。
 
         仅诊断方式 1。每种读出都用欧氏最近邻，不写回原检查点或测试结果。
+
+        Returns:
+            dict: 两种读出在验证题上的答对数与逐题变化。
         """
+
         config = self.config
         if config.protocol != "one-shot":
             raise ValueError("最近邻读出对照只适用于任务 4 方式 1")

@@ -90,10 +90,18 @@ def sample_affine_components(count: int, seed: int, settings: AffineConfig, imag
     rng = np.random.default_rng(seed)
 
     def component(minimum: float, maximum: float, identity: float) -> np.ndarray:
-        """按固定概率启用一个分量，启用时在区间内均匀抽样。"""
+        """按固定概率启用一个分量，启用时在区间内均匀抽样。
+        Args:
+            minimum (float): 抽样下界。
+            maximum (float): 抽样上界。
+            identity (float): 未启用分量时填入的恒等值。
+        Returns:
+            np.ndarray: 形状为 (count,) 的分量数组。
+        """
         values = rng.uniform(minimum, maximum, count)
         enabled = rng.random(count) < settings.component_probability
-        return np.where(enabled, values, identity)
+        components = np.where(enabled, values, identity)
+        return components
 
     angle = np.radians(
         component(-settings.max_rotation_degrees, settings.max_rotation_degrees, 0.0)
@@ -112,7 +120,8 @@ def sample_affine_components(count: int, seed: int, settings: AffineConfig, imag
     components = np.stack(
         (cosine, sine, scale_x, scale_y, shear_x, shear_y, normalized_x, normalized_y), axis=1,
     )
-    return torch.from_numpy(components).to(torch.float32)
+    tensor = torch.from_numpy(components).to(torch.float32)
+    return tensor
 
 
 class AffineTrainingLoader:
@@ -159,7 +168,10 @@ class AffineTrainingLoader:
         self.batch_size = settings.batch_size
         self.seed = seed
         # 打乱顺序与仿射采样分开，换用增强方式时不改变训练图像的批次顺序。
-        self.shuffle_seed = seed if shuffle_seed is None else shuffle_seed
+        if shuffle_seed is None:
+            self.shuffle_seed = seed
+        else:
+            self.shuffle_seed = shuffle_seed
         self.affine = affine
         self.translation_pixels = translation_pixels
         self.image_size = image_size
@@ -171,15 +183,20 @@ class AffineTrainingLoader:
         Returns:
             int: 向上取整的训练批次数。
         """
-        return ceil(self.count / self.batch_size)
+        batch_count = ceil(self.count / self.batch_size)
+        return batch_count
 
     def _translation_offsets(self) -> torch.Tensor:
-        """为每张训练图采样整像素平移，返回形状为 (count, 2) 的偏移。"""
+        """为每张训练图采样整像素平移，返回形状为 (count, 2) 的偏移。
+        Returns:
+            torch.Tensor: 形状为 (count, 2) 的浮点平移张量。
+        """
         rng = np.random.default_rng(self.seed + 1)
         offsets = rng.integers(
             -self.translation_pixels, self.translation_pixels + 1, size=(self.count, 2),
         )
-        return torch.from_numpy(offsets).to(torch.float32)
+        tensor = torch.from_numpy(offsets).to(torch.float32)
+        return tensor
 
     def __iter__(self) -> Iterator[tuple[torch.Tensor, torch.Tensor]]:
         """按本轮种子打乱并返回变形后的图像批次和类别标签。"""

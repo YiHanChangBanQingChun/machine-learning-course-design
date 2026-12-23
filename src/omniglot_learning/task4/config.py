@@ -112,7 +112,10 @@ class ClassificationConfig:
 
     @property
     def uses_batched_images(self) -> bool:
-        """仿射训练总是走批量路径，无增强时也可显式使用同一加载方式。"""
+        """仿射训练总是走批量路径，无增强时也可显式使用同一加载方式。
+        Returns:
+            bool: 是否使用设备端批量加载器。
+        """
         enabled = self.batched_images or self.affine_copies > 0
         return enabled
 

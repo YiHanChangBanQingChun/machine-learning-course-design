@@ -27,7 +27,10 @@ class TranslationConfig:
     max_translation_pixels: int = 1
 
     def validate(self, image_size: int = IMAGE_SIZE) -> None:
-        """检查位移范围，保留图像内容的主体并限制边缘补零的范围。"""
+        """检查位移范围，保留图像内容的主体并限制边缘补零的范围。
+        Args:
+            image_size (int): 输入图像边长，用于限定最大平移像素。
+        """
         maximum = self.max_translation_pixels
         if type(maximum) is not int or not 1 <= maximum < image_size // 2:
             raise ValueError(f"max_translation_pixels 需要是 1 至 {image_size // 2 - 1} 的整数")
@@ -102,7 +105,10 @@ class AdamWConfig:
     min_learning_rate: float = 0.000003
 
     def validate(self, max_epochs: int) -> None:
-        """核对优化器数值及预热完成后的余弦衰减轮数。"""
+        """核对优化器数值及预热完成后的余弦衰减轮数。
+        Args:
+            max_epochs (int): 训练总轮数，用于约束预热轮数。
+        """
         if self.name != "adamw":
             raise ValueError("optimizer.name 需要是 adamw，省略该表时使用原 SGD")
         if type(self.warmup_epochs) is not int or not 1 <= self.warmup_epochs < max_epochs:
@@ -134,12 +140,18 @@ class BackboneComparisonConfig(ClassificationConfig):
 
     @property
     def image_size(self) -> int:
-        """按布局读取闭集原图的目标边长。"""
+        """按布局读取闭集原图的目标边长。
+        Returns:
+            int: 输入图像边长。
+        """
         size = vit_image_size(self.architecture)
         return size
 
     def recipe_settings(self) -> dict:
-        """返回实际启用的方案，用于归档和检查点签名。"""
+        """返回实际启用的方案，用于归档和检查点签名。
+        Returns:
+            dict: 方案名到配置字典的映射。
+        """
         values = {}
         for name in RECIPES.values():
             settings = getattr(self, name)
@@ -148,7 +160,10 @@ class BackboneComparisonConfig(ClassificationConfig):
         return values
 
     def snapshot(self) -> dict:
-        """序列化配置，只为启用了相应方案的归档写入新增字段。"""
+        """序列化配置，只为启用了相应方案的归档写入新增字段。
+        Returns:
+            dict: 可写入 JSON 的完整配置。
+        """
         values = super().snapshot()
         for key in RECIPES.values():
             if values.get(key) is None:

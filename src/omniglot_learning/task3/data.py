@@ -98,7 +98,10 @@ class TripletDataset(Dataset):
         self.affine_copies = affine_copies
 
     def image_groups(self) -> list[tuple[int, int, int]]:
-        """按基础记录原顺序返回锚图、正例和负例索引，供批量加载复用。"""
+        """按基础记录原顺序返回锚图、正例和负例索引，供批量加载复用。
+        Returns:
+            list[tuple[int, int, int]]: 每条记录的三张图像索引。
+        """
         groups = []
         for triplet in self.triplet_records:
             groups.append((triplet.anchor_index, triplet.positive_index, triplet.negative_index))

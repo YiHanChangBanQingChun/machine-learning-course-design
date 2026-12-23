@@ -75,7 +75,8 @@ def _read_validation(run_dir: Path, architectures: tuple[str, ...]) -> tuple[dic
     if config["architecture"] not in architectures:
         raise ValueError(f"归档的 backbone 应属于 {architectures}：{run_dir}")
     image_size = vit_image_size(config["architecture"])
-    if split["image_shape"] != [1, image_size, image_size] or split["splits"]["train"]["character_count"] != NUM_CLASSES:
+    expected_shape = [1, image_size, image_size]
+    if split["image_shape"] != expected_shape or split["splits"]["train"]["character_count"] != NUM_CLASSES:
         raise ValueError(f"需要 {image_size}×{image_size} 输入和 1,623 类闭集分类：{run_dir}")
     if config["embedding_dim"] != 128:
         raise ValueError(f"对照使用 128 维分类特征：{run_dir}")
@@ -124,7 +125,13 @@ def _read_validation(run_dir: Path, architectures: tuple[str, ...]) -> tuple[dic
 
 
 def _check_training_budget(base_settings: dict, settings: dict) -> tuple[int, int]:
-    """核对两组 SGD 配置只有训练轮次上限不同，并返回这两个上限。"""
+    """核对两组 SGD 配置只有训练轮次上限不同，并返回这两个上限。
+    Args:
+        base_settings (dict): 基线运行的配置字典。
+        settings (dict): 对照运行的配置字典。
+    Returns:
+        tuple[int, int]: 基线和对照的 max_epochs。
+    """
     # AdamW 的余弦调度使用总轮次计算学习率，改变轮次上限也会改变学习率。
     # 当前 SGD 根据绝对轮次衰减学习率，适合单独比较训练上限。
     if base_settings.get("optimizer") is not None or settings.get("optimizer") is not None:
@@ -145,7 +152,14 @@ def _check_training_budget(base_settings: dict, settings: dict) -> tuple[int, in
 
 
 def _best_at_common_budget(history: list[dict[str, str]], epoch_limit: int, run_dir: Path) -> dict:
-    """读取同一轮次范围内的最佳验证成绩，同分时沿用最早的轮次。"""
+    """读取同一轮次范围内的最佳验证成绩，同分时沿用最早的轮次。
+    Args:
+        history (list[dict[str, str]]): 逐轮训练日志。
+        epoch_limit (int): 共同比较的轮次上限。
+        run_dir (Path): 当前运行目录，用于报错定位。
+    Returns:
+        dict: 最佳轮次、验证成绩及对应耗时。
+    """
     best_accuracy = -1.0
     best_epoch = 0
     for epoch, row in enumerate(history[:epoch_limit], start=1):
@@ -185,7 +199,8 @@ def compare_validation(baseline_run: Path, candidate_run: Path, *, change: str =
     changed_setting = change
     if change == "translation":
         changed_setting = "augmentation"
-    if change in ("translation", "affine", "optimizer") and settings.get(changed_setting) == base_settings.get(changed_setting):
+    declared_recipe = change in ("translation", "affine", "optimizer")
+    if declared_recipe and settings.get(changed_setting) == base_settings.get(changed_setting):
         raise ValueError(f"两组 ViT 的设置没有发生声明的改动：{changed_setting}")
     if change == "training_budget":
         base_max_epochs, max_epochs = _check_training_budget(base_settings, settings)

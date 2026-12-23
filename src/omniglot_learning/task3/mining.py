@@ -16,6 +16,10 @@ def _group_candidates_by_positive(split: Split) -> dict[int, tuple[int, ...]]:
 
     一个候选组内每个字符恰有一张图。同一组的正例共享一个有序索引元组，
     挖掘时按组复用候选嵌入并通过正例自身的索引排除同类。
+    Args:
+        split (Split): 提供字符与书写编号的训练划分。
+    Returns:
+        dict[int, tuple[int, ...]]: 每张图对应的同组候选图像索引元组。
     """
     candidates_by_positive = {}
     for alphabet, characters in split.alphabets.items():
@@ -39,7 +43,16 @@ def _semi_hard_mask(
     candidate_rows: torch.Tensor,
     margin: float,
 ) -> torch.Tensor:
-    """为一批锚点和同组候选计算半困难掩码，第二维与候选索引顺序一致。"""
+    """为一批锚点和同组候选计算半困难掩码，第二维与候选索引顺序一致。
+    Args:
+        embeddings (torch.Tensor): 训练图像的二维嵌入缓存。
+        anchor_rows (list[int]): 批次内各锚图在缓存中的行号。
+        positive_rows (list[int]): 批次内各正例在缓存中的行号。
+        candidate_rows (torch.Tensor): 同组候选图在缓存中的行号。
+        margin (float): 三元组损失的平方距离间隔。
+    Returns:
+        torch.Tensor: 形状为 [锚点数, 候选数] 的布尔半困难掩码。
+    """
     anchor_indices = torch.tensor(anchor_rows, device=embeddings.device)
     positive_indices = torch.tensor(positive_rows, device=embeddings.device)
     h_a = embeddings[anchor_indices]

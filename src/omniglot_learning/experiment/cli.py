@@ -25,21 +25,33 @@ PAPER_ACCURACY = 0.92
 
 
 def read_json(path: Path) -> dict:
-    """读取已归档的配置、数据指纹或结果。"""
+    """读取已归档的配置、数据指纹或结果。
+    Args:
+        path (Path): JSON 归档路径。
+    Returns:
+        dict: 解析后的字典。
+    """
     document = path.read_text(encoding="utf-8")
     values = json.loads(document)
     return values
 
 
 def save_checkpoint(path: Path, payload: dict) -> None:
-    """以同目录临时文件保存完整检查点，避免读取半写入的权重。"""
+    """以同目录临时文件保存完整检查点，避免读取半写入的权重。
+    Args:
+        path (Path): 最终检查点路径。
+        payload (dict): 需要保存的状态字典。
+    """
     temporary_path = path.with_suffix(".tmp")
     torch.save(payload, temporary_path)
     temporary_path.replace(path)
 
 
 def train(args: argparse.Namespace) -> None:
-    """训练新模型或从末轮恢复，并按固定验证任务保存最佳权重。"""
+    """训练新模型或从末轮恢复，并按固定验证任务保存最佳权重。
+    Args:
+        args (argparse.Namespace): 已解析的训练命令参数。
+    """
     run = args.run.resolve()
     if args.resume:
         config = read_json(run / "config.json")
@@ -104,12 +116,22 @@ def train(args: argparse.Namespace) -> None:
         run.mkdir(parents=True, exist_ok=True)
         write_json(run / "config.json", config)
         write_json(run / "split.json", split)
-        write_json(run / "environment.json", {
-            "started_utc": datetime.now(timezone.utc).isoformat(), "device": str(device),
-            "torch": str(torch.__version__), "platform": platform.platform(), "precision": "float32",
-            "encoder_parameters": sum(p.numel() for n, p in model.named_parameters() if not n.startswith("classifier.")),
-            "trainable_parameters": sum(p.numel() for p in model.parameters()),
-        })
+        encoder_parameters = sum(
+            parameter.numel()
+            for name, parameter in model.named_parameters()
+            if not name.startswith("classifier.")
+        )
+        trainable_parameters = sum(parameter.numel() for parameter in model.parameters())
+        environment = {
+            "started_utc": datetime.now(timezone.utc).isoformat(),
+            "device": str(device),
+            "torch": str(torch.__version__),
+            "platform": platform.platform(),
+            "precision": "float32",
+            "encoder_parameters": encoder_parameters,
+            "trainable_parameters": trainable_parameters,
+        }
+        write_json(run / "environment.json", environment)
     print(f"run_dir={run}", flush=True)
     print(f"{device} | {len(evaluator.indices)} 张不同的验证图像", flush=True)
     for epoch in range(len(history) + 1, config["epochs"] + 1):
@@ -131,11 +153,17 @@ def train(args: argparse.Namespace) -> None:
         validation_targets = evaluator.targets.flatten()
         validation_loss = float(F.cross_entropy(validation_logits, validation_targets))
         seconds = time.perf_counter() - start
-        history.append({
-            "epoch": epoch, "loss": loss, "train_accuracy": train_accuracy, "lr": learning_rate,
-            "validation_correct": validation["correct"], "validation_accuracy": validation["accuracy"],
-            "validation_loss": validation_loss, "seconds": seconds,
-        })
+        row = {
+            "epoch": epoch,
+            "loss": loss,
+            "train_accuracy": train_accuracy,
+            "lr": learning_rate,
+            "validation_correct": validation["correct"],
+            "validation_accuracy": validation["accuracy"],
+            "validation_loss": validation_loss,
+            "seconds": seconds,
+        }
+        history.append(row)
         # 同正确数时优先采用交叉熵更低的检查点。
         key = (validation["correct"], -validation_loss)
         if key > best_key:
@@ -145,10 +173,14 @@ def train(args: argparse.Namespace) -> None:
             validation["epoch"] = epoch
             validation["selection_loss"] = validation_loss
             write_json(run / "validation.json", validation)
-        save_checkpoint(run / "last.pt", {
-            "model": model.state_dict(), "optimizer": optimizer.state_dict(), "history": history,
-            "best_epoch": best_epoch, "best_key": best_key,
-        })
+        last_state = {
+            "model": model.state_dict(),
+            "optimizer": optimizer.state_dict(),
+            "history": history,
+            "best_epoch": best_epoch,
+            "best_key": best_key,
+        }
+        save_checkpoint(run / "last.pt", last_state)
         write_history(run / "history.csv", history)
         print(f"epoch {epoch:02d} | train {train_accuracy:.2%} | val {validation['accuracy']:.2%} | "
               f"loss {loss:.4f} | {seconds:.1f}s | best {best_epoch}", flush=True)
@@ -163,18 +195,26 @@ def train(args: argparse.Namespace) -> None:
     images_per_class = config["queries"] + 1
     episodes_per_epoch = config["steps"] * config["episode_batch"]
     images_per_epoch = episodes_per_epoch * WAYS * images_per_class
-    write_json(run / "training.json", {
-        "epochs": len(history), "best_epoch": best_epoch, "epoch_seconds_median": median(timings),
-        "epoch_seconds_max": max(timings), "total_epoch_seconds": sum(timings),
+    training_summary = {
+        "epochs": len(history),
+        "best_epoch": best_epoch,
+        "epoch_seconds_median": median(timings),
+        "epoch_seconds_max": max(timings),
+        "total_epoch_seconds": sum(timings),
         "images_per_epoch": images_per_epoch,
-        "steps_per_epoch": config["steps"], "epoch_budget_seconds": config["epoch_budget"],
+        "steps_per_epoch": config["steps"],
+        "epoch_budget_seconds": config["epoch_budget"],
         "within_epoch_budget": max(timings) <= config["epoch_budget"],
         "stop_reason": stop_reason,
-    })
+    }
+    write_json(run / "training.json", training_summary)
 
 
 def evaluate(args: argparse.Namespace) -> None:
-    """在指定划分用已选权重评估，或复核正式测试的逐题预测。"""
+    """在指定划分用已选权重评估，或复核正式测试的逐题预测。
+    Args:
+        args (argparse.Namespace): 已解析的评估命令参数。
+    """
     run = args.run.resolve()
     config = read_json(run / "config.json")
     formal_result = run / "metrics.json"
@@ -243,11 +283,19 @@ def evaluate(args: argparse.Namespace) -> None:
             write_json(output_dir / "metrics.json", summary)
     else:
         write_json(run / f"validation-{args.views}.json", summary)
-    print(f"{args.split} | {args.views} | {summary['correct']}/{summary['queries']} | {summary['accuracy']:.2%}", flush=True)
+    accuracy_line = (
+        f"{args.split} | {args.views} | {summary['correct']}/{summary['queries']} | {summary['accuracy']:.2%}"
+    )
+    print(accuracy_line, flush=True)
 
 
 def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
-    """定义训练、锁定视图评估与归档制图三个阶段的参数。"""
+    """定义训练、锁定视图评估与归档制图三个阶段的参数。
+    Args:
+        prog (str | None): 命令行程序名。
+    Returns:
+        argparse.ArgumentParser: 包含三个子命令的解析器。
+    """
     parser = argparse.ArgumentParser(prog=prog, description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     training = commands.add_parser("train", help="训练共享编码器并用固定验证题选模")
@@ -287,7 +335,11 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None, *, prog: str | None = None) -> None:
-    """核查参数，再执行训练或评估。"""
+    """核查参数，再执行训练或评估。
+    Args:
+        argv (list[str] | None): 命令行参数；省略时读取 sys.argv。
+        prog (str | None): 命令行程序名。
+    """
     parser = build_parser(prog)
     args = parser.parse_args(argv)
     try:

@@ -167,8 +167,9 @@ class TripletConfig:
             int: 正方形输入的边长，单位为像素。
         """
         if self.architecture in VIT_ARCHITECTURES:
-            return vit_image_size(self.architecture)
-        size = ARCHITECTURE_IMAGE_SIZES[self.architecture]
+            size = vit_image_size(self.architecture)
+        else:
+            size = ARCHITECTURE_IMAGE_SIZES[self.architecture]
         return size
 
     def snapshot(self) -> dict:

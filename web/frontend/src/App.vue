@@ -6,9 +6,14 @@ import AnalysisView from './AnalysisView.vue'
 import { api, imageUrl, percent } from './format.js'
 
 const labels = {
-  task1: '任务 1', task2: '任务 2', task3: '任务 3',
-  'task4-one': '任务 4 · 方式 1', 'task4-closed': '任务 4 · 方式 2',
-  'task-t': '扩展 · ViT', experiment: '扩展 · 1-shot', task5: '任务 5',
+  task1: '任务 1',
+  task2: '任务 2',
+  task3: '任务 3',
+  'task4-one': '任务 4 · 方式 1',
+  'task4-closed': '任务 4 · 方式 2',
+  'task-t': '扩展 · ViT',
+  experiment: '扩展 · 1-shot',
+  task5: '任务 5',
 }
 const catalog = shallowRef(null)
 const initialTask = new URLSearchParams(location.search).get('task')
@@ -17,7 +22,10 @@ const title = computed(() => catalog.value?.tasks.find(task => task.id === taskI
 const archive = ref('')
 const model = computed(() => title.value?.runs.find(run => run.id === archive.value))
 const oneShot = computed(() => !['task4-closed', 'task-t'].includes(taskId.value))
-const alphabets = computed(() => catalog.value?.alphabets[oneShot.value ? 'one-shot' : 'closed-set'] ?? [])
+const alphabets = computed(() => {
+  const protocol = oneShot.value ? 'one-shot' : 'closed-set'
+  return catalog.value?.alphabets[protocol] || []
+})
 const seed = ref(42)
 const alphabet = ref('')
 const result = shallowRef(null)
@@ -29,8 +37,12 @@ const augment = ref(false)
 const margin = ref(null)
 let request
 
-const canRun = computed(() => model.value && alphabets.value.length && Number.isInteger(seed.value)
-  && seed.value >= 0 && seed.value <= 2147483647)
+const canRun = computed(() => {
+  const hasModel = Boolean(model.value)
+  const hasAlphabets = alphabets.value.length > 0
+  const validSeed = Number.isInteger(seed.value) && seed.value >= 0 && seed.value <= 2147483647
+  return hasModel && hasAlphabets && validSeed
+})
 const canAugment = computed(() => model.value?.translation || model.value?.affine || taskId.value === 'experiment')
 
 function resetResult() {
@@ -54,14 +66,18 @@ function selectTask(id) {
   mode.value = 'forward'
   augment.value = false
   margin.value = null
-  if (canRun.value) calculate(false)
+  if (canRun.value) {
+    calculate(false)
+  }
 }
 
 function chooseArchive() {
   resetResult()
   augment.value = false
   margin.value = null
-  if (canRun.value) calculate(mode.value === 'backward')
+  if (canRun.value) {
+    calculate(mode.value === 'backward')
+  }
 }
 
 async function connect() {
@@ -78,28 +94,43 @@ async function connect() {
 }
 
 async function calculate(backward = mode.value === 'backward') {
-  if (!canRun.value) return
+  if (!canRun.value) {
+    return
+  }
   request?.abort()
   const current = new AbortController()
   request = current
   busy.value = true
   error.value = ''
+  const payload = {
+    archive: archive.value,
+    seed: seed.value,
+    alphabet: alphabet.value || null,
+    backward: backward,
+    margin: null,
+    augment: backward && Boolean(canAugment.value) && augment.value,
+  }
+  if (backward && typeof margin.value === 'number') {
+    payload.margin = margin.value
+  }
   try {
     const data = await api('/api/calculate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        archive: archive.value, seed: seed.value, alphabet: alphabet.value || null,
-        backward, margin: backward && typeof margin.value === 'number' ? margin.value : null,
-        augment: backward && Boolean(canAugment.value) && augment.value,
-      }),
+      body: JSON.stringify(payload),
       signal: current.signal,
     })
-    if (request === current) result.value = data
+    if (request === current) {
+      result.value = data
+    }
   } catch (failure) {
-    if (request === current && failure.name !== 'AbortError') error.value = failure.message
+    if (request === current && failure.name !== 'AbortError') {
+      error.value = failure.message
+    }
   } finally {
-    if (request === current) busy.value = false
+    if (request === current) {
+      busy.value = false
+    }
   }
 }
 
@@ -110,7 +141,9 @@ function randomize() {
 
 function setMode(value) {
   mode.value = value
-  if (value === 'backward' && !result.value?.training && canRun.value) calculate(true)
+  if (value === 'backward' && !result.value?.training && canRun.value) {
+    calculate(true)
+  }
 }
 
 onMounted(connect)

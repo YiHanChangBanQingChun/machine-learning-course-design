@@ -489,7 +489,9 @@ class TripletExperiment:
             train_triplets = fixed_triplets
             if train_triplets is None:
                 sampling_start = perf_counter()
-                train_triplets, requested_count, matched_count = self._sample_epoch_triplets(corpus, train, model, epoch)
+                train_triplets, requested_count, matched_count = self._sample_epoch_triplets(
+                    corpus, train, model, epoch,
+                )
                 if batch_groups is not None:
                     batch_groups.prepare(train_triplets.image_groups(), len(train_triplets), train_triplets.seed)
                 sampling_seconds = perf_counter() - sampling_start
@@ -497,7 +499,10 @@ class TripletExperiment:
             intra_validation_seconds = 0.0
 
             def validate_during_epoch(batch_index: int) -> None:
-                """在轮内间隔点验证，轮末仍沿用完整验证流程。"""
+                """在轮内间隔点验证，轮末仍沿用完整验证流程。
+                Args:
+                    batch_index (int): 当前轮内的批序号。
+                """
                 nonlocal intra_validation_seconds
                 if batch_index >= train_batch_count or batch_index % validation_interval != 0:
                     return
@@ -518,7 +523,10 @@ class TripletExperiment:
                 loader = make_loader(train_triplets, settings, loader_seed, shuffle=True)
             else:
                 loader = batch_groups.image_batches(settings, loader_seed)
-            callback = validate_during_epoch if validation_interval else None
+            if validation_interval:
+                callback = validate_during_epoch
+            else:
+                callback = None
             train_loss = train_epoch(model, loader, optimizer, self.device, config.margin, scaler, callback)
             train_seconds = perf_counter() - train_start - intra_validation_seconds
 

@@ -186,11 +186,13 @@ class AffineConfigBoundsTests(unittest.TestCase):
         """81×81 输入允许最多 39 像素平移，40 像素在读取配置时即被拒绝。"""
         base = (PROJECT_ROOT / "configs/task-t/transformer81_unshuffle.toml").read_text(encoding="utf-8")
         with tempfile.TemporaryDirectory() as directory:
-            valid = self._write(directory, "valid.toml", base.replace("max_translation_pixels = 3", "max_translation_pixels = 39"))
+            valid_text = base.replace("max_translation_pixels = 3", "max_translation_pixels = 39")
+            valid = self._write(directory, "valid.toml", valid_text)
             self.assertEqual(
                 load_backbone_comparison_config(valid, PROJECT_ROOT).augmentation.max_translation_pixels, 39,
             )
-            invalid = self._write(directory, "invalid.toml", base.replace("max_translation_pixels = 3", "max_translation_pixels = 40"))
+            invalid_text = base.replace("max_translation_pixels = 3", "max_translation_pixels = 40")
+            invalid = self._write(directory, "invalid.toml", invalid_text)
             with self.assertRaises(ValueError):
                 load_backbone_comparison_config(invalid, PROJECT_ROOT)
 
@@ -223,19 +225,27 @@ class AffineLoaderTests(unittest.TestCase):
         pixels = torch.empty(8, 1, 28, 28)
         pixels[:4] = 0.25
         pixels[4:] = 0.75
-        return Corpus(pixels, tuple(f"example-{index}.png" for index in range(8)))
+        paths = tuple(f"example-{index}.png" for index in range(8))
+        corpus = Corpus(pixels, paths)
+        return corpus
 
     def _alphabets(self) -> dict:
         """按字母表、字符和书写编号登记两类各四张训练图。"""
-        return {"Alphabet": {"character01": {1: 0, 2: 1, 3: 2, 4: 3},
-                             "character02": {1: 4, 2: 5, 3: 6, 4: 7}}}
+        alphabets = {
+            "Alphabet": {
+                "character01": {1: 0, 2: 1, 3: 2, 4: 3},
+                "character02": {1: 4, 2: 5, 3: 6, 4: 7},
+            },
+        }
+        return alphabets
 
     def _dataset(self) -> ClassificationDataset:
         """返回训练划分的两类数据集。"""
         split = Split("train", self._alphabets(), {"Alphabet": (1, 2, 3, 4)})
-        return ClassificationDataset(
+        dataset = ClassificationDataset(
             self._corpus(), split, ("Alphabet/character01", "Alphabet/character02"),
         )
+        return dataset
 
     def _settings(self, batch_size: int = 4) -> object:
         """返回仅提供批大小的最小训练设置对象。"""
@@ -247,7 +257,8 @@ class AffineLoaderTests(unittest.TestCase):
 
     def _collect(self, loader: AffineTrainingLoader) -> tuple[list[torch.Tensor], list[torch.Tensor]]:
         """遍历一轮，返回各批图像和标签。"""
-        images, labels = [], []
+        images = []
+        labels = []
         for batch_images, batch_labels in loader:
             images.append(batch_images)
             labels.append(batch_labels)
@@ -326,7 +337,9 @@ class AffineLoaderTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             AffineTrainingLoader(validation, torch.device("cpu"), self._settings(), 1, AffineConfig())
         with self.assertRaises(ValueError):
-            AffineTrainingLoader(dataset, torch.device("cpu"), self._settings(), 1, AffineConfig(), translation_pixels=14)
+            AffineTrainingLoader(
+                dataset, torch.device("cpu"), self._settings(), 1, AffineConfig(), translation_pixels=14,
+            )
 
 
 class AffineSamplesTests(unittest.TestCase):

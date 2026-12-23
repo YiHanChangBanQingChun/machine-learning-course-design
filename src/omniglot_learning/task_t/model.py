@@ -96,17 +96,31 @@ MEAN_POOL_ARCHITECTURES = (
 
 
 def vit_image_size(architecture: str) -> int:
-    """返回骨干对照使用的输入边长，课程 CNN 和旧 ViT 均使用 28。"""
+    """返回骨干对照使用的输入边长，课程 CNN 和旧 ViT 均使用 28。
+    Args:
+        architecture (str): 本实验的 ViT 布局名。
+    Returns:
+        int: 输入图像边长。
+    """
     if architecture in VIT81_ARCHITECTURES:
-        return 81
-    return IMAGE_SIZE
+        image_size = 81
+    else:
+        image_size = IMAGE_SIZE
+    return image_size
 
 
 def vit_feedforward_dim(architecture: str) -> int:
-    """只在高分辨率容量对照中加宽前馈层。"""
+    """只在高分辨率容量对照中加宽前馈层。
+    Args:
+        architecture (str): 本实验的 ViT 布局名。
+    Returns:
+        int: Transformer 前馈层宽度。
+    """
     if architecture == CONV_MEAN_POOL_81_MLP768_ARCHITECTURE:
-        return 768
-    return FEEDFORWARD_DIM
+        feedforward_dim = 768
+    else:
+        feedforward_dim = FEEDFORWARD_DIM
+    return feedforward_dim
 
 
 def vit_conv_stem_layers(architecture: str) -> tuple[ConvStemLayer, ...] | None:
@@ -123,7 +137,8 @@ def vit_conv_stem_layers(architecture: str) -> tuple[ConvStemLayer, ...] | None:
         CONV_MEAN_POOL_81_MLP768_ARCHITECTURE,
         KAIMING_81_ARCHITECTURE,
     ):
-        return tuple(ConvStemLayer(*layer) for layer in CONV_STEM_81_LAYERS)
+        layers = tuple(ConvStemLayer(*layer) for layer in CONV_STEM_81_LAYERS)
+        return layers
     if architecture == UNSHUFFLE_81_ARCHITECTURE:
         return UNSHUFFLE_81_LAYERS
     if architecture == STRIDE2_81_ARCHITECTURE:
@@ -154,7 +169,8 @@ def vit_uses_kaiming_stem(architecture: str) -> bool:
     Returns:
         bool: 优化入口为 True；历史 ViT 保持原 xavier 初始化，便于旧归档复核。
     """
-    return architecture in OPTIMIZED_81_ARCHITECTURES
+    uses_kaiming = architecture in OPTIMIZED_81_ARCHITECTURES
+    return uses_kaiming
 
 
 def vit_stem_summary(architecture: str) -> str:
@@ -180,11 +196,16 @@ def vit_stem_summary(architecture: str) -> str:
         )
     # 结构图的一格只放得下三段左右，舍去输入边长，保留逐级下采样后的特征图边长。
     grid = " → ".join(str(side) for side in sides[1:])
-    suffix = "\nKaiming init" if vit_uses_kaiming_stem(architecture) else ""
+    if vit_uses_kaiming_stem(architecture):
+        suffix = "\nKaiming init"
+    else:
+        suffix = ""
     if factor > 1:
-        return f"{factor}×{factor} unshuffle\n+{len(stem_layers)} conv layers\n{grid}{suffix}"
-    strides = ", ".join(str(stem_layer.stride) for stem_layer in stem_layers)
-    return f"{len(stem_layers)} conv layers\nStrides {strides}\n{grid}{suffix}"
+        summary = f"{factor}×{factor} unshuffle\n+{len(stem_layers)} conv layers\n{grid}{suffix}"
+    else:
+        strides = ", ".join(str(stem_layer.stride) for stem_layer in stem_layers)
+        summary = f"{len(stem_layers)} conv layers\nStrides {strides}\n{grid}{suffix}"
+    return summary
 
 
 def vit_layout(architecture: str) -> tuple[int, int, int]:

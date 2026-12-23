@@ -29,12 +29,15 @@ def train_epoch(
     其余是查询图。情景内使用局部类别号，辅助分类使用训练集全局类号。
 
     Args:
-        model: 共享图像编码器与训练辅助分类头。
-        images: 预处理后的全部图像，形状为 [N, 1, H, W]。
-        sampler: 只从训练划分抽样的情景采样器。
-        optimizer: 更新模型参数的 AdamW 优化器。
-        config: 已归档的训练配置。
-        epoch: 从 1 开始的训练轮次，用于确定本轮随机数流。
+        model (SpatialEncoder): 共享图像编码器与训练辅助分类头。
+        images (torch.Tensor): 预处理后的全部图像，形状为 [N, 1, H, W]。
+        sampler (TrainEpisodes): 只从训练划分抽样的情景采样器。
+        optimizer (torch.optim.AdamW): 更新模型参数的 AdamW 优化器。
+        config (dict): 已归档的训练配置。
+        epoch (int): 从 1 开始的训练轮次，用于确定本轮随机数流。
+
+    Returns:
+        tuple[float, float]: 每步平均损失与情景查询准确率。
     """
     model.train()
     training_seed = config["seed"]

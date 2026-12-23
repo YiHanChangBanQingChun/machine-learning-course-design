@@ -58,13 +58,19 @@ def draw_glyph(axis: Axes, pixels: Tensor) -> None:
 
 
 def select_example_trial(trials: list[dict]) -> tuple[int, dict]:
-    """从原顺序选择第一个错例。所有预测均正确时选第一题。"""
+    """从原顺序选择第一个错例。所有预测均正确时选第一题。
+    Args:
+        trials (list[dict]): 按测试顺序排列的逐题预测记录。
+    Returns:
+        tuple[int, dict]: 题目的零基位置和对应记录。
+    """
     if not trials:
         raise ValueError("逐题归档中没有可绘制的记录")
     for index, trial in enumerate(trials):
         if trial["target"] != trial["prediction"]:
             return index, trial
-    return 0, trials[0]
+    first_trial = trials[0]
+    return 0, first_trial
 
 
 def plot_one_shot_episode(
@@ -77,15 +83,14 @@ def plot_one_shot_episode(
     score_label: str,
 ) -> None:
     """用任务 1 的布局绘制一张查询图、20 张候选图及归档得分。
-
     Args:
-        output_dir: 图件输出目录。
-        trial_index: 该题在测试归档中的零基位置。
-        trial: 归档中的字母表、书写编号、真实及预测候选位置。
-        query_image: 送入模型预处理后的查询图。
-        support_images: 按原题顺序排列的支持图。
-        candidate_scores: 与支持图顺序一致的归档得分。
-        score_label: 图注中用于区分同类概率与相似度的说明。
+        output_dir (Path): 图件输出目录。
+        trial_index (int): 该题在测试归档中的零基位置。
+        trial (dict): 归档中的字母表、书写编号、真实及预测候选位置。
+        query_image (Tensor): 送入模型预处理后的查询图。
+        support_images (list[Tensor]): 按原题顺序排列的支持图。
+        candidate_scores (list[float]): 与支持图顺序一致的归档得分。
+        score_label (str): 图注中用于区分同类概率与相似度的说明。
     """
     figure = Figure(figsize=(7.3, 5.0))
     # 左侧跨四行显示查询图，右侧每行排列五张候选图。
@@ -146,7 +151,11 @@ def plot_one_shot_episode(
 
 
 def plot_conv1_filters(weights: Tensor, output_dir: Path) -> None:
-    """沿用任务 1 的 4×8 网格和对称色标绘制首层卷积核。"""
+    """沿用任务 1 的 4×8 网格和对称色标绘制首层卷积核。
+    Args:
+        weights (Tensor): 首层卷积权重张量。
+        output_dir (Path): 图件输出目录。
+    """
     kernels = weights.detach().cpu()[:32, 0]
     kernel_count = len(kernels)
     scale = float(kernels.abs().max())
@@ -213,14 +222,25 @@ def diagram_arrow(axis: Axes, start: tuple[float, float], end: tuple[float, floa
 
 
 def read_json(path: Path) -> dict:
-    """读取已保存的运行记录。"""
+    """读取已保存的运行记录。
+    Args:
+        path (Path): JSON 归档路径。
+    Returns:
+        dict: 解析后的记录字典。
+    """
     with path.open(encoding="utf-8") as stream:
         values = json.load(stream)
     return values
 
 
 def read_history(run_dir: Path, filename: str = "history.csv") -> list[dict[str, str]]:
-    """读取逐轮或逐检查点日志，确保至少有一条训练记录。"""
+    """读取逐轮或逐检查点日志，确保至少有一条训练记录。
+    Args:
+        run_dir (Path): 运行归档目录。
+        filename (str): 日志文件名。
+    Returns:
+        list[dict[str, str]]: 按训练顺序排列的逐轮记录。
+    """
     with (run_dir / filename).open(encoding="utf-8", newline="") as stream:
         history = list(csv.DictReader(stream))
     if not history:
@@ -229,7 +249,10 @@ def read_history(run_dir: Path, filename: str = "history.csv") -> list[dict[str,
 
 
 def finish_axis(axis: Axes) -> None:
-    """使用与任务 1 一致的横向细网格和轴线。"""
+    """使用与任务 1 一致的横向细网格和轴线。
+    Args:
+        axis (Axes): 待设置网格的 Matplotlib 坐标轴。
+    """
     axis.grid(axis="y", color=GRID, linewidth=0.6)
     axis.set_axisbelow(True)
     axis.spines[["top", "right"]].set_visible(False)
@@ -238,7 +261,13 @@ def finish_axis(axis: Axes) -> None:
 def plot_epoch_series(
     axis: Axes, history: list[dict[str, str]], series: list[tuple[str, str]], scale: float = 1.0,
 ) -> None:
-    """按顺序绘制一或两条逐轮曲线，用颜色和线型共同区分。"""
+    """按顺序绘制一或两条逐轮曲线，用颜色和线型共同区分。
+    Args:
+        axis (Axes): 待绘制曲线的坐标轴。
+        history (list[dict[str, str]]): 逐轮训练日志。
+        series (list[tuple[str, str]]): 日志列名与图例文字的配对。
+        scale (float): 纵轴数值的缩放系数。
+    """
     epochs = [int(row["epoch"]) for row in history]
     for (column, label), color, line_style in zip(series, (BLUE, RUST), ("-", "--")):
         values = [float(row[column]) * scale for row in history]
@@ -259,13 +288,26 @@ def plot_learning_curves(
     best_color: str = BLUE,
     best_label: str = "",
 ) -> None:
-    """分上下两栏展示损失和准确率，并用实际选模记录标出验证最优点。"""
+    """分上下两栏展示损失和准确率，并用实际选模记录标出验证最优点。
+    Args:
+        output_dir (Path): 图件输出目录。
+        history (list[dict[str, str]]): 逐轮训练日志。
+        validation (dict): 按验证结果选出的检查点记录。
+        loss_label (str): 损失子图的纵轴标题。
+        losses (list[tuple[str, str]]): 损失列名与图例文字的配对。
+        accuracies (list[tuple[str, str]]): 准确率列名与图例文字的配对。
+        best_color (str): 选模标记点的颜色。
+        best_label (str): 附加在选模图例后的说明文字。
+    """
     figure = Figure(figsize=(7.2, 4.9), layout="constrained")
     loss_axis, accuracy_axis = figure.subplots(2, 1, sharex=True)
     plot_epoch_series(loss_axis, history, losses)
     plot_epoch_series(accuracy_axis, history, accuracies, scale=100)
     best_epoch = validation["best_epoch"]
-    best_accuracy = validation["accuracy"] if "accuracy" in validation else validation["one_shot_accuracy"]
+    if "accuracy" in validation:
+        best_accuracy = validation["accuracy"]
+    else:
+        best_accuracy = validation["one_shot_accuracy"]
     accuracy_axis.scatter(
         best_epoch, 100 * best_accuracy, s=35, color=best_color,
         edgecolors="white", linewidths=0.7, zorder=5,
@@ -282,7 +324,14 @@ def plot_learning_curves(
 
 
 def encoder_canvas(architecture: str, projection: str, heading: str) -> tuple[Figure, Axes]:
-    """绘制公共卷积结构上栏，预留任务专属的数据流区域。"""
+    """绘制公共卷积结构上栏，预留任务专属的数据流区域。
+    Args:
+        architecture (str): 骨干布局名称。
+        projection (str): 任务专属的末端投影说明。
+        heading (str): 结构图标题。
+    Returns:
+        tuple[Figure, Axes]: 已绘制公共上栏的图件和坐标轴。
+    """
     layouts = {
         "spatial28": (
             "Image\n1 × 28 × 28",
@@ -307,7 +356,10 @@ def encoder_canvas(architecture: str, projection: str, heading: str) -> tuple[Fi
         ),
     }
     stages = (*layouts[architecture], projection)
-    padding = "padding (2, 1, 1, 1)" if architecture == "spatial28" else "no padding"
+    if architecture == "spatial28":
+        padding = "padding (2, 1, 1, 1)"
+    else:
+        padding = "no padding"
     figure = Figure(figsize=(7.7, 4.65))
     axis = figure.add_axes([0.025, 0.04, 0.95, 0.92])
     axis.set_xlim(0, 100)

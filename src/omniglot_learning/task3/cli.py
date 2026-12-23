@@ -26,6 +26,9 @@ PROFILE_CONFIGS = {
 def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     """定义两个输入尺寸的入口和各实验阶段的参数。
 
+    Args:
+        prog (str | None): 命令行程序名。
+
     Returns:
         argparse.ArgumentParser: 管理任务 3 配置、间隔覆盖及各运行阶段的解析器。
     """

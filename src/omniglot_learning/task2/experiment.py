@@ -221,8 +221,10 @@ def pair_sampling_seed(config: ContrastiveConfig, epoch: int) -> int:
         int: 固定模式始终返回运行种子；逐轮重采样为每轮派生独立种子。
     """
     if config.pair_sampling == "fixed":
-        return config.seed
-    return config.seed + 2000 * epoch
+        sampling_seed = config.seed
+    else:
+        sampling_seed = config.seed + 2000 * epoch
+    return sampling_seed
 
 
 def select_validation_result(results: dict[str, dict], epoch: int, margin: float, pair_loss: float) -> dict:
@@ -409,7 +411,12 @@ class ContrastiveExperiment:
             return
 
         def build_train_pairs(epoch: int) -> tuple[PairDataset, int, int]:
-            """生成该轮的训练配对池；固定模式在各轮返回同一个种子。"""
+            """生成该轮的训练配对池；固定模式在各轮返回同一个种子。
+            Args:
+                epoch (int): 从 1 开始的训练轮次。
+            Returns:
+                tuple[PairDataset, int, int]: 配对池、挖掘尝试数和命中数。
+            """
             sampling_seed = pair_sampling_seed(config, epoch)
             pairs = PairDataset(
                 corpus, train, settings.train_pairs, sampling_seed, settings.affine_copies,
@@ -473,7 +480,13 @@ class ContrastiveExperiment:
         batches_per_epoch = (effective_pairs + settings.batch_size - 1) // settings.batch_size
 
         def record_validation(epoch: int, batch_index: int) -> dict:
-            """固定验证题选检查点，同时记下两种距离的正确数和成对损失。"""
+            """固定验证题选检查点，同时记下两种距离的正确数和成对损失。
+            Args:
+                epoch (int): 从 1 开始的训练轮次。
+                batch_index (int): 轮内批序号，用于定位中途验证点。
+            Returns:
+                dict: 本轮验证汇总与选模结果。
+            """
             model.eval()
             validation_loss = evaluate_pair_loss(model, validation_pairs, settings, self.device, config.margin)
             results, _ = evaluate_nearest_neighbors(model.encode, corpus, validation_episodes, self.device)
@@ -525,7 +538,10 @@ class ContrastiveExperiment:
                 pair_sampling_seconds = perf_counter() - sampling_start
 
             def validate_during_epoch(batch_index: int) -> None:
-                """轮末沿用原验证流程，避免最后一批重复验证。"""
+                """轮末沿用原验证流程，避免最后一批重复验证。
+                Args:
+                    batch_index (int): 当前轮内的批序号。
+                """
                 nonlocal intra_validation_seconds
                 if batch_index >= batches_per_epoch or batch_index % validation_interval != 0:
                     return

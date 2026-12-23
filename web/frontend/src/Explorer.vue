@@ -4,7 +4,10 @@ import TensorMap from './TensorMap.vue'
 import { imageUrl, number } from './format.js'
 
 const props = defineProps({
-  result: { type: Object, required: true }, mode: String, busy: Boolean, canAugment: Boolean,
+  result: { type: Object, required: true },
+  mode: String,
+  busy: Boolean,
+  canAugment: Boolean,
 })
 const augment = defineModel('augment', { type: Boolean })
 const margin = defineModel('margin', { default: null })
@@ -17,7 +20,13 @@ let timer
 
 const isBack = computed(() => props.mode === 'backward')
 const training = computed(() => props.result.training)
-const steps = computed(() => isBack.value ? training.value?.steps ?? [] : props.result.forward)
+// 前向展示真实推理节点，反向展示训练损失与梯度节点。
+const steps = computed(() => {
+  if (isBack.value) {
+    return training.value?.steps ?? []
+  }
+  return props.result.forward
+})
 const active = computed(() => steps.value[index.value])
 const maps = computed(() => active.value?.maps?.map(group => group[channel.value] ?? group[0]) ?? [])
 const channels = computed(() => active.value?.maps?.[0]?.length ?? 0)
@@ -28,7 +37,12 @@ const bounds = computed(() => {
 })
 const detail = computed(() => active.value?.detail)
 const hasUpdate = computed(() => isBack.value && training.value && index.value === steps.value.length - 1)
-const marginLimit = computed(() => props.result.archive.task === 'task3' ? 4 : 2)
+const marginLimit = computed(() => {
+  if (props.result.archive.task === 'task3') {
+    return 4
+  }
+  return 2
+})
 const invalidMargin = computed(() => margin.value !== null && margin.value !== ''
   && !(margin.value > 0 && margin.value < marginLimit.value))
 
@@ -38,7 +52,9 @@ function move(to) {
 }
 
 function stop() {
-  if (timer) clearInterval(timer)
+  if (timer) {
+    clearInterval(timer)
+  }
   timer = undefined
   playing.value = false
 }
@@ -48,7 +64,9 @@ function play() {
     stop()
     return
   }
-  if (index.value === steps.value.length - 1) move(0)
+  if (index.value === steps.value.length - 1) {
+    move(0)
+  }
   playing.value = true
   timer = setInterval(() => {
     if (index.value + 1 >= steps.value.length) {
@@ -62,14 +80,27 @@ function play() {
 watch([() => props.mode, () => props.result], () => {
   stop()
   move(0)
-  if (training.value) rate.value = training.value.learningRate
+  if (training.value) {
+    rate.value = training.value.learningRate
+  }
 }, { immediate: true })
 onUnmounted(stop)
 
 function mapLabel(position) {
-  return active.value.mapLabels?.[position]
-    ?? (!isBack.value && maps.value.length > 1 ? props.result.forwardLabels[position] : null)
-    ?? (active.value.gradient ? '当前张量第 1 行 · 梯度' : '张量窗口')
+  const custom = active.value.mapLabels?.[position]
+  if (custom !== undefined && custom !== null) {
+    return custom
+  }
+  if (!isBack.value && maps.value.length > 1) {
+    const forward = props.result.forwardLabels[position]
+    if (forward !== undefined && forward !== null) {
+      return forward
+    }
+  }
+  if (active.value.gradient) {
+    return '当前张量第 1 行 · 梯度'
+  }
+  return '张量窗口'
 }
 </script>
 

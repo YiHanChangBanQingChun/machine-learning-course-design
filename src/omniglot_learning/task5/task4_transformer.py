@@ -145,7 +145,9 @@ def _weight_decay_results(cnns: dict[tuple[str, int, float], Run]) -> dict:
                 "seed": seed,
                 "baseline": baseline,
                 "stronger": stronger,
-                "validation_accuracy_delta_pp": 100 * (stronger["validation_accuracy"] - baseline["validation_accuracy"]),
+                "validation_accuracy_delta_pp": 100 * (
+                    stronger["validation_accuracy"] - baseline["validation_accuracy"]
+                ),
                 "test_accuracy_delta_pp": 100 * (stronger["test_accuracy"] - baseline["test_accuracy"]),
             }
             if protocol == "closed-set":

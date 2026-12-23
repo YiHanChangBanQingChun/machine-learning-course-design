@@ -235,12 +235,13 @@ def _budget_summary(run: Run, target_correct: int, epoch_limit: int) -> dict:
          if correct >= target_correct),
         None,
     )
-    return {
+    result = {
         "first_target": first,
         "best_correct_by_epoch_limit": max(
             correct for epoch, correct in zip(epochs, trials_correct, strict=True) if epoch <= epoch_limit
         ),
     }
+    return result
 
 
 def _mining_summary(run: Run) -> dict:
@@ -254,13 +255,14 @@ def _mining_summary(run: Run) -> dict:
     matched = [int(row["mining_matched"]) for row in mined]
     requested = [int(row["mining_requested"]) for row in mined]
     rates = [hit / total for hit, total in zip(matched, requested, strict=True)]
-    return {
+    result = {
         "first_mining_epoch": int(mined[0]["epoch"]),
         "first_match_fraction": rates[0],
         "last_match_fraction": rates[-1],
         "overall_match_fraction": sum(matched) / sum(requested),
         "median_sampling_seconds": median(float(row["sampling_seconds"]) for row in mined),
     }
+    return result
 
 
 def render(runs: dict[str, Run], output_dir: Path) -> dict:
@@ -308,7 +310,7 @@ def render(runs: dict[str, Run], output_dir: Path) -> dict:
                 for first, second in (("A", "B"), ("A", "C"), ("B", "C"))
             },
         }
-    return {
+    result = {
         "margin_runs": {
             str(seed): {f"{margin:g}": result for margin, result in seed_runs.items()}
             for seed, seed_runs in margin_runs.items()
@@ -321,3 +323,4 @@ def render(runs: dict[str, Run], output_dir: Path) -> dict:
         "sampling_budget_epoch_limit": epoch_limit,
         "sampling": sampling,
     }
+    return result

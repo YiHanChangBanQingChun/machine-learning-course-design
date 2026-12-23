@@ -74,7 +74,11 @@ def plot_architecture(output_dir: Path, architecture: str, embedding_dim: int) -
         diagram_arrow(axis, (74, 16), (79, 20.8))
         loss = "Triplet loss\n" + r"$\max(0,d_{ap}-d_{an}+m)$"
         diagram_node(axis, 79, 17, 20, 12, loss, fill="#f7f5ee")
-        axis.text(0.5, 2, "Test: encode the query and 20 candidates, then select the Euclidean nearest neighbor.", fontsize=9)
+        axis.text(
+            0.5, 2,
+            "Test: encode the query and 20 candidates, then select the Euclidean nearest neighbor.",
+            fontsize=9,
+        )
         save_figure(figure, output_dir, "triplet_architecture")
 
 

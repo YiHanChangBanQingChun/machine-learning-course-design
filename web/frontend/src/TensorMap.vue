@@ -11,34 +11,46 @@ const props = defineProps({
 })
 const canvas = ref(null)
 const cursor = ref(null)
-const range = computed(() => ({
-  low: props.low ?? Math.min(...props.matrix.values),
-  high: props.high ?? Math.max(...props.matrix.values),
-}))
+// 色标范围可由外部统一指定，否则由当前矩阵数值决定。
+const range = computed(() => {
+  const low = props.low === null ? Math.min(...props.matrix.values) : props.low
+  const high = props.high === null ? Math.max(...props.matrix.values) : props.high
+  return { low: low, high: high }
+})
 const rows = computed(() => Array.from({ length: Math.min(props.matrix.rows, 8) }, (_, row) =>
   props.matrix.values.slice(row * props.matrix.cols, row * props.matrix.cols + Math.min(props.matrix.cols, 8))))
 
 function mix(from, to, magnitude) {
-  return 'rgb(' + from.map((value, index) => Math.round(value + (to[index] - value) * magnitude)).join(',') + ')'
+  const channels = from.map((value, index) => Math.round(value + (to[index] - value) * magnitude))
+  const color = 'rgb(' + channels.join(',') + ')'
+  return color
 }
 
 watchEffect(() => {
   const { rows, cols, count, values } = props.matrix
   const { low, high } = range.value
   const signed = props.signed
+  const limit = count === undefined || count === null ? values.length : count
   cursor.value = null
   nextTick(() => {
-    if (!canvas.value) return
+    if (!canvas.value) {
+      return
+    }
     const context = canvas.value.getContext('2d')
     for (let index = 0; index < values.length; index++) {
       const value = values[index]
-      if (index >= (count ?? values.length)) {
+      if (index >= limit) {
         context.fillStyle = '#e7e9ef'
       } else if (signed) {
         const bound = Math.max(Math.abs(low), Math.abs(high)) || 1
-        context.fillStyle = mix([247, 245, 247], value < 0 ? [55, 98, 173] : [172, 61, 114], Math.abs(value) / bound)
+        let target = [55, 98, 173]
+        if (value >= 0) {
+          target = [172, 61, 114]
+        }
+        context.fillStyle = mix([247, 245, 247], target, Math.abs(value) / bound)
       } else {
-        context.fillStyle = mix([244, 243, 253], [73, 52, 147], (value - low) / (high - low || 1))
+        const span = high - low || 1
+        context.fillStyle = mix([244, 243, 253], [73, 52, 147], (value - low) / span)
       }
       context.fillRect(index % cols, Math.floor(index / cols), 1, 1)
     }
@@ -50,10 +62,14 @@ function locate(event) {
   const col = Math.min(props.matrix.cols - 1, Math.floor((event.clientX - box.left) * props.matrix.cols / box.width))
   const row = Math.min(props.matrix.rows - 1, Math.floor((event.clientY - box.top) * props.matrix.rows / box.height))
   const index = row * props.matrix.cols + col
-  if (row >= 0 && col >= 0 && index < (props.matrix.count ?? props.matrix.values.length)) {
+  const limit = props.matrix.count === undefined || props.matrix.count === null
+    ? props.matrix.values.length : props.matrix.count
+  if (row >= 0 && col >= 0 && index < limit) {
+    const sourceRow = props.matrix.rowIndices?.[row]
+    const sourceCol = props.matrix.colIndices?.[col]
     cursor.value = {
-      row: props.matrix.rowIndices?.[row] ?? row,
-      col: props.matrix.colIndices?.[col] ?? col,
+      row: sourceRow === undefined || sourceRow === null ? row : sourceRow,
+      col: sourceCol === undefined || sourceCol === null ? col : sourceCol,
       value: props.matrix.values[index],
     }
   } else {

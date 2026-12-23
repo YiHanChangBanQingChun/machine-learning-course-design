@@ -15,7 +15,12 @@ from omniglot_learning.task2.model import ContrastiveSiamese
 
 
 def summarize(trials):
-    """分别计算正确类、最近异类的平均距离，以及二者的有符号差。"""
+    """分别计算正确类、最近异类的平均距离，以及二者的有符号差。
+    Args:
+        trials (list[dict]): 逐题预测记录，含候选距离和正确位置。
+    Returns:
+        dict: 正确题数、查询总数及三类平均距离指标。
+    """
     positives = []
     negatives = []
     gaps = []

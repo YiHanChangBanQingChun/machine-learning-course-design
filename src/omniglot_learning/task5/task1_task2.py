@@ -337,7 +337,10 @@ def _task1_learning(recipes: list[tuple[str, Run, str, str]], output: Path) -> N
     fig, axes = plt.subplots(2, 2, figsize=(WIDTH, 5.35), layout="constrained")
     paper, course = axes[0]
     for label, run, color, line in recipes:
-        ax = course if run.config["architecture"] == "spatial28" else paper
+        if run.config["architecture"] == "spatial28":
+            ax = course
+        else:
+            ax = paper
         label = label.removeprefix("28 px, ").removeprefix("105 px, ")
         _draw_validation_curve(ax, run, label, color, line)
     for ax, title in zip((paper, course), ("(a) 105 px", "(b) 28 px"), strict=True):
@@ -456,7 +459,11 @@ def _task2_grid_figure(grid: dict, output: Path) -> None:
                         markersize=3.5, linewidth=0.9)
             means = [mean(values) for values in zip(*series, strict=True)]
             ax.plot(MARGINS, means, color="black", linewidth=1.5, alpha=0.72)
-            ax.set(xticks=MARGINS, ylim=(58, 72) if row == 0 else (64, 78))
+            if row == 0:
+                ylim = (58, 72)
+            else:
+                ylim = (64, 78)
+            ax.set(xticks=MARGINS, ylim=ylim)
             ax.xaxis.set_major_formatter(StrMethodFormatter("{x:.1f}"))
             ax.grid(axis="y", alpha=0.25)
             if row == 1:
@@ -495,13 +502,14 @@ def _delta_points(ax, before: list[Run], after: list[Run], title: str) -> dict:
            xlim=(-0.45, 2.45), xticks=range(len(SEEDS)), xticklabels=SEEDS)
     ax.grid(axis="y", alpha=0.25)
     ax.legend(loc="upper left")
-    return {
+    result = {
         "validation_pp_by_seed": dict(zip(SEEDS, series[0], strict=True)),
         "test_pp_by_seed": dict(zip(SEEDS, series[1], strict=True)),
         "mean_validation_pp": mean(series[0]),
         "mean_test_pp": mean(series[1]),
         "test_pp_sample_sd": stdev(series[1]),
     }
+    return result
 
 
 def _task2_ablations(grid: dict, cross_drawer: list[Run], paper: Run, output: Path) -> dict:
@@ -549,12 +557,13 @@ def _task2_ablations(grid: dict, cross_drawer: list[Run], paper: Run, output: Pa
     timing.set(yticks=(10, 100, 1000), yticklabels=("10", "100", "1,000"))
     timing.grid(axis="y", alpha=0.25)
     save_figure(fig, output, "fig06_task2_sampling_and_input")
-    return {
+    result = {
         "90k_vs_30k_margin_1_5": pool_change,
         "cross_drawer_vs_original_margin_1_5": drawer_change,
         "input_profiles_seed_42": [_run_summary(run) for run in configurations],
         "paper_vs_course_same_margin_median_runtime_ratio": seconds[1] / seconds[0],
     }
+    return result
 
 
 def _task2_learning(grid: dict, output: Path) -> list[dict]:
@@ -692,11 +701,14 @@ def render(runs: dict[str, Run], output_dir: Path) -> dict:
                 "runs": details,
             })
 
-    return {
+    result = {
         "task1": {
             "koch_table_1": [
-                {"base_pairs": n, "plain_test_verification_pct": plain,
-                 "eight_affine_test_verification_pct": affine}
+                {
+                    "base_pairs": n,
+                    "plain_test_verification_pct": plain,
+                    "eight_affine_test_verification_pct": affine,
+                }
                 for n, plain, affine in KOCH_VERIFICATION
             ],
             "koch_table_2_conv_one_shot_pct": 92.0,
@@ -719,10 +731,18 @@ def render(runs: dict[str, Run], output_dir: Path) -> dict:
             "local_partial_runs": [_run_summary(run) for run in task1 if not run.metrics],
             "paired_one_shot_comparisons": _task1_comparisons(recipes),
             "reported_without_run_archive": [
-                {"architecture": "valid28", "base_pairs": 30000, "test_one_shot_pct": 41.50,
-                 "test_verification_pct": 79.39},
-                {"architecture": "spatial28", "base_pairs": 30000, "test_one_shot_pct": 54.25,
-                 "test_verification_pct": 83.24},
+                {
+                    "architecture": "valid28",
+                    "base_pairs": 30000,
+                    "test_one_shot_pct": 41.50,
+                    "test_verification_pct": 79.39,
+                },
+                {
+                    "architecture": "spatial28",
+                    "base_pairs": 30000,
+                    "test_one_shot_pct": 54.25,
+                    "test_verification_pct": 83.24,
+                },
             ],
         },
         "task2": {
@@ -730,8 +750,12 @@ def render(runs: dict[str, Run], output_dir: Path) -> dict:
             "grid_pairwise_tests": grid_pairwise_tests,
             "cross_drawer_runs": [_run_summary(run) for run in cross_drawer],
             "fixed_euclidean_evaluation_only": [
-                {"run": run.key, "source": read_json(run.path / "source.json"),
-                 "test_correct": run.metrics["correct"], "test_trial_count": run.metrics["trial_count"]}
+                {
+                    "run": run.key,
+                    "source": read_json(run.path / "source.json"),
+                    "test_correct": run.metrics["correct"],
+                    "test_trial_count": run.metrics["trial_count"],
+                }
                 for run in runs.values()
                 if run.key.startswith("course-seed-repeat/fixed-euclidean/") and run.metrics
             ],
@@ -739,3 +763,4 @@ def render(runs: dict[str, Run], output_dir: Path) -> dict:
             "learning_diagnostics": dynamics,
         },
     }
+    return result

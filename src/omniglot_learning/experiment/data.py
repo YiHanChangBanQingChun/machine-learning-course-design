@@ -37,6 +37,11 @@ def center_ink(source: np.ndarray, image_size: int) -> np.ndarray:
 
     输入是黑底亮笔画的 [H, W] 灰度图。阈值只用于定位墨迹边界，
     裁剪后仍保留框内的原始灰度细节。
+    Args:
+        source (np.ndarray): 黑底亮笔画的二维灰度数组。
+        image_size (int): 输出画布的边长。
+    Returns:
+        np.ndarray: 形状为 (image_size, image_size) 的 float32 灰度图。
     """
     pixels = np.zeros((image_size, image_size), dtype=np.float32)
     rows, columns = np.nonzero(source >= 0.25)

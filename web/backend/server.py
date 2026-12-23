@@ -19,8 +19,12 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 MAX_REQUEST_BYTES = 4096
 CHART_NAMES = {name for _, name, _ in CHARTS}
 ARCHITECTURES = {
-    "task1": "arch_task1", "task2": "arch_task2", "task3": "arch_task3",
-    "task4-one": "arch_task4", "task4-closed": "arch_task4", "task-t": "arch_task_t",
+    "task1": "arch_task1",
+    "task2": "arch_task2",
+    "task3": "arch_task3",
+    "task4-one": "arch_task4",
+    "task4-closed": "arch_task4",
+    "task-t": "arch_task_t",
 }
 LOG = logging.getLogger(__name__)
 
@@ -29,6 +33,13 @@ class RequestHandler(BaseHTTPRequestHandler):
     """提供限定路径的同源 JSON、题图和报告图件。"""
 
     def _send_bytes(self, payload, media_type, status, cache):
+        """写出带缓存策略与安全头的响应体。
+        Args:
+            payload (bytes): 响应正文。
+            media_type (str): Content-Type 字段。
+            status (HTTPStatus): HTTP 状态码。
+            cache (str): Cache-Control 字段。
+        """
         self.send_response(status)
         self.send_header("Content-Type", media_type)
         self.send_header("Content-Length", str(len(payload)))
@@ -42,14 +53,25 @@ class RequestHandler(BaseHTTPRequestHandler):
             return
 
     def _json(self, value, status=HTTPStatus.OK):
+        """序列化并发送 JSON 响应。
+        Args:
+            value (object): 可序列化的响应对象。
+            status (HTTPStatus): HTTP 状态码。
+        """
         payload = json.dumps(value, ensure_ascii=False, allow_nan=False).encode()
         self._send_bytes(payload, "application/json; charset=utf-8", status, "no-store")
 
     def _file(self, path, cache="no-cache"):
+        """发送本地文件内容，缺失时返回 404。
+        Args:
+            path (Path): 允许访问的文件路径。
+            cache (str): Cache-Control 字段。
+        """
         if not path.is_file():
             self._json({"error": "文件不存在"}, HTTPStatus.NOT_FOUND)
             return
-        media_type = mimetypes.guess_type(path)[0] or "application/octet-stream"
+        guessed_type = mimetypes.guess_type(path)[0]
+        media_type = guessed_type or "application/octet-stream"
         if path.suffix == ".md":
             media_type = "text/plain; charset=utf-8"
         self._send_bytes(path.read_bytes(), media_type, HTTPStatus.OK, cache)
@@ -81,7 +103,8 @@ class RequestHandler(BaseHTTPRequestHandler):
                     return
                 self._file(PROJECT_ROOT / "docs" / "docs-figures" / f"{name}.png")
             elif target.path == "/api/image":
-                image = parse_qs(target.query).get("path", [""])[0]
+                query_paths = parse_qs(target.query).get("path", [""])
+                image = query_paths[0]
                 with self.server.lab.lock:
                     samples = self.server.lab.samples
                 path = (samples.root / image).resolve()

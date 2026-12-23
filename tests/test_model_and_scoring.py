@@ -258,7 +258,10 @@ class KochSiameseTests(unittest.TestCase):
                 set_schedule(resumed, settings, epoch=2)
                 resumed_parameter.grad = torch.full_like(resumed_parameter, 0.2)
                 resumed.step()
-                expected = 0.93 if paper_velocity else 0.94
+                if paper_velocity:
+                    expected = 0.93
+                else:
+                    expected = 0.94
                 self.assertAlmostEqual(resumed_parameter.item(), expected)
 
     def test_threshold_respects_ties_and_endpoints(self) -> None:

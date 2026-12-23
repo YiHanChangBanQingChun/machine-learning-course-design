@@ -245,7 +245,9 @@ class Experiment:
         if score_layer is not None and score_layer.l2_penalty is not None:
             score_l2 = score_layer.l2_penalty
         result["score_l2_penalty"] = score_l2
-        validation_episodes = build_episodes(validation, 16, config.seed + 2, random_alphabets=not config.legacy_protocol)
+        validation_episodes = build_episodes(
+            validation, 16, config.seed + 2, random_alphabets=not config.legacy_protocol,
+        )
         test_episodes = build_episodes(test, 20, config.seed)
         result["validation_trials"] = sum(len(episode.query_indices) for episode in validation_episodes)
         result["test_trials"] = sum(len(episode.query_indices) for episode in test_episodes)

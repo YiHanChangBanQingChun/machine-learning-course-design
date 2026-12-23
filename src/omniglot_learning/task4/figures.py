@@ -80,7 +80,10 @@ def plot_closed_set_confusions(
         save_figure(figure, output_dir, "closed_set_confusions")
         return
 
-    dataset = data_dir if data_dir.name == "omniglot-py" else data_dir / "omniglot-py"
+    if data_dir.name == "omniglot-py":
+        dataset = data_dir
+    else:
+        dataset = data_dir / "omniglot-py"
     if image_size is None:
         image_size = ARCHITECTURE_IMAGE_SIZES[architecture]
     figure = Figure(figsize=(7.2, 1.37 * len(top_pairs) + 1), layout="constrained")

@@ -28,7 +28,11 @@ class VisionTransformerVariantTests(unittest.TestCase):
         """两组将原生输入映射到同样的 49 个 token，容量组仅加宽各块的前馈层。"""
         images = torch.randn(1, 1, 81, 81)
         counts = []
-        for architecture, width in ((CONV_MEAN_POOL_81_ARCHITECTURE, 512), (CONV_MEAN_POOL_81_MLP768_ARCHITECTURE, 768)):
+        layouts = (
+            (CONV_MEAN_POOL_81_ARCHITECTURE, 512),
+            (CONV_MEAN_POOL_81_MLP768_ARCHITECTURE, 768),
+        )
+        for architecture, width in layouts:
             with self.subTest(architecture=architecture):
                 backbone = VisionTransformerBackbone(architecture)
                 model = OmniglotClassifier(num_classes=1623, backbone=backbone).eval()

@@ -27,6 +27,9 @@ DEFAULT_VIT_RUN = Path("runs/task-t/transformer/closed-set_20261121-172323")
 def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     """分别提供训练、测试、制图和只读结果比较的命令。
 
+    Args:
+        prog (str | None): 命令行程序名。
+
     Returns:
         argparse.ArgumentParser: 支持闭集对照配置、训练、评估和归档比较的解析器。
     """

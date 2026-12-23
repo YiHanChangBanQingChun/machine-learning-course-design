@@ -119,7 +119,8 @@ class BatchedPairRefreshTests(unittest.TestCase):
         """更新配对池后图像张量不变，标签和可迭代批次随新池变化。"""
         pixels = torch.rand(8, 1, 28, 28)
         corpus = Corpus(pixels, tuple(f"image-{index}.png" for index in range(8)))
-        split = Split("train", {"Alphabet": {"character01": {1: 0, 2: 1}, "character02": {1: 2, 2: 3}}}, {"Alphabet": (1, 2)})
+        characters = {"character01": {1: 0, 2: 1}, "character02": {1: 2, 2: 3}}
+        split = Split("train", {"Alphabet": characters}, {"Alphabet": (1, 2)})
         first = PairDataset(corpus, split, 4, seed=1, affine_copies=1)
         second = PairDataset(corpus, split, 4, seed=2, affine_copies=1)
         batches = BatchedTrainingPairs(first, torch.device("cpu"))

@@ -15,6 +15,10 @@ def _group_candidates_by_anchor(split: Split) -> dict[int, tuple[int, ...]]:
 
     一个候选组内每个字符恰有一张图。同一组的锚图共享一个有序索引元组，
     挖掘时按组复用候选嵌入并通过锚图自身的索引排除同类。
+    Args:
+        split (Split): 提供字符与书写编号的训练划分。
+    Returns:
+        dict[int, tuple[int, ...]]: 每张图对应的同组候选图像索引元组。
     """
     candidates_by_anchor = {}
     for alphabet, characters in split.alphabets.items():
@@ -41,6 +45,13 @@ def _semi_hard_mask(
 
     异类对在欧氏距离低于间隔时才有梯度。半困难条件取 d < margin，
     并排除锚图自身，避免把同类图当成负例。
+    Args:
+        embeddings (torch.Tensor): 训练图像的二维嵌入缓存。
+        anchor_rows (list[int]): 批次内各锚图在缓存中的行号。
+        candidate_rows (torch.Tensor): 同组候选图在缓存中的行号。
+        margin (float): 对比损失的欧氏距离间隔。
+    Returns:
+        torch.Tensor: 形状为 [锚图数, 候选数] 的布尔半困难掩码。
     """
     anchor_indices = torch.tensor(anchor_rows, device=embeddings.device)
     h_a = embeddings[anchor_indices]

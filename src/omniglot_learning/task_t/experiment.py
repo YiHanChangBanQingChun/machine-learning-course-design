@@ -39,7 +39,12 @@ class BackboneComparisonExperiment(ClassificationExperiment):
         return model
 
     def _build_optimizer(self, model: OmniglotClassifier) -> torch.optim.Optimizer:
-        """按配置构造原 SGD 或使用解耦权重衰减的 AdamW。"""
+        """按配置构造原 SGD 或使用解耦权重衰减的 AdamW。
+        Args:
+            model (OmniglotClassifier): 提供待更新参数的分类器。
+        Returns:
+            torch.optim.Optimizer: 已绑定模型参数的优化器。
+        """
         settings = self.config.optimizer
         if settings is None:
             optimizer = super()._build_optimizer(model)
@@ -93,18 +98,24 @@ class BackboneComparisonExperiment(ClassificationExperiment):
         affine = config.affine
         translation = config.augmentation
         if affine is None and translation is None:
-            return super()._make_training_loader(dataset, epoch)
+            loader = super()._make_training_loader(dataset, epoch)
+            return loader
         # 变换参数与批次顺序使用独立种子，换用不同的训练增强不改变每轮的图像顺序。
         augmentation_seed = config.seed + 2000 + epoch
         shuffle_seed = config.seed + 1000 + epoch
         if affine is not None:
-            translation_pixels = 0 if translation is None else translation.max_translation_pixels
-            return AffineTrainingLoader(
+            if translation is None:
+                translation_pixels = 0
+            else:
+                translation_pixels = translation.max_translation_pixels
+            loader = AffineTrainingLoader(
                 dataset, self.device, config.training, augmentation_seed, affine, translation_pixels,
                 shuffle_seed=shuffle_seed,
             )
-        translated = TranslatedTrainingDataset(dataset, translation.max_translation_pixels, augmentation_seed)
-        return make_loader(translated, config.training, shuffle_seed, shuffle=True)
+        else:
+            translated = TranslatedTrainingDataset(dataset, translation.max_translation_pixels, augmentation_seed)
+            loader = make_loader(translated, config.training, shuffle_seed, shuffle=True)
+        return loader
 
     def _checkpoint_signature(self, description: dict, class_names: tuple[str, ...]) -> dict:
         """额外校验启用的训练方案，无附加方案时兼容已有检查点。

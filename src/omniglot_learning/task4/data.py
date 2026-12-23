@@ -94,7 +94,8 @@ def build_class_names(split: Split) -> tuple[str, ...]:
             # 不同字母表可以有同名的字符目录，类别名称须包含字母表。
             class_name = f"{alphabet}/{character}"
             class_names.append(class_name)
-    return tuple(class_names)
+    names = tuple(class_names)
+    return names
 
 
 class ClassificationDataset(Dataset):
@@ -137,7 +138,8 @@ class ClassificationDataset(Dataset):
         Returns:
             int: 划分中登记的图像数。
         """
-        return len(self.image_indices)
+        image_count = len(self.image_indices)
+        return image_count
 
     def __getitem__(self, index: int) -> tuple[torch.Tensor, int]:
         """按位置读取图像及整数标签，图像形状为 (1, H, W)。
@@ -179,7 +181,13 @@ class BatchedClassificationImages:
         self.groups.prepare(image_groups, count, seed)
 
     def batches(self, settings: BatchSettings, seed: int) -> Iterator[tuple[torch.Tensor, torch.Tensor]]:
-        """按本轮的乱序种子返回批量图像及其字符标签。"""
+        """按本轮的乱序种子返回批量图像及其字符标签。
+        Args:
+            settings (BatchSettings): 批大小和 CPU 加载进程配置。
+            seed (int): 当前轮次的乱序种子。
+        Returns:
+            Iterator: 每个批次的图像张量和整数字符标签。
+        """
         for branches, base_indices in self.groups.batches(settings, seed):
             images = branches[0]
             labels = self.labels[base_indices]

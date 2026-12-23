@@ -129,14 +129,24 @@ def plot_protocols(one_shot: Run, closed_set: Run, dataset: dict, output_dir: Pa
                             edgecolor="white", linewidth=0.7)
             # 较窄的验证及测试区段用统一图例标识，准确计数在下方表格和 JSON 中提供。
             if count >= 2500:
-                color = "white" if stage < 3 else INK
+                if stage < 3:
+                    color = "white"
+                else:
+                    color = INK
                 image_axis.text(left + count / 2, index, f"{count:,}", va="center", ha="center", color=color)
             left += count
         for stage, count in enumerate(class_counts):
             xpos = stage + index * 0.36 - 0.18
-            class_axis.bar(xpos, count, width=0.30, color=colors[stage],
-                           alpha=1.0 if index == 0 else 0.55,
-                           hatch="" if index == 0 else "///", edgecolor=INK, linewidth=0.4)
+            if index == 0:
+                alpha = 1.0
+                hatch = ""
+            else:
+                alpha = 0.55
+                hatch = "///"
+            class_axis.bar(
+                xpos, count, width=0.30, color=colors[stage],
+                alpha=alpha, hatch=hatch, edgecolor=INK, linewidth=0.4,
+            )
             class_axis.text(xpos, count + 50, f"{count:,}", ha="center", fontsize=8)
 
     names = ("Training", "Validation", "Test", "Unused")
@@ -203,10 +213,14 @@ def plot_main_comparison(runs: dict[str, Run], output_dir: Path) -> list[dict]:
             accuracy_axis.errorbar(accuracy, index, xerr=error, fmt="o", capsize=3, color=BLUE)
             accuracy_axis.text(100 * bounds[1] + 0.6, index, f"{accuracy:.2f}%", va="center", fontsize=8)
         time_axis.plot([best_minutes, total_minutes], [index, index], color=GREY, linewidth=1.1)
-        time_axis.plot(best_minutes, index, "o", color=BLUE, markersize=5,
-                       label="Best checkpoint" if index == 0 else None)
-        time_axis.plot(total_minutes, index, "s", color=ORANGE, markersize=5,
-                       label="Training stopped" if index == 0 else None)
+        if index == 0:
+            best_label = "Best checkpoint"
+            stop_label = "Training stopped"
+        else:
+            best_label = None
+            stop_label = None
+        time_axis.plot(best_minutes, index, "o", color=BLUE, markersize=5, label=best_label)
+        time_axis.plot(total_minutes, index, "s", color=ORANGE, markersize=5, label=stop_label)
 
     labels = list(runs)
     accuracy_axis.set_yticks(range(4), labels[:4])
@@ -256,9 +270,14 @@ def plot_paired_results(rows: list[tuple[int, str, Run, Run]], output_dir: Path)
         labels.append(f"Seed {seed}, {sampling}")
         gains = stats["wrong_to_right"]
         losses = stats["right_to_wrong"]
-        changes.barh(row_number, gains, color=BLUE, height=0.52, label="Wrong to right" if row_number == 0 else None)
-        changes.barh(row_number, -losses, color=ORANGE, height=0.52,
-                     label="Right to wrong" if row_number == 0 else None)
+        if row_number == 0:
+            gain_label = "Wrong to right"
+            loss_label = "Right to wrong"
+        else:
+            gain_label = None
+            loss_label = None
+        changes.barh(row_number, gains, color=BLUE, height=0.52, label=gain_label)
+        changes.barh(row_number, -losses, color=ORANGE, height=0.52, label=loss_label)
         changes.text(gains + 1.2, row_number, f"+{gains - losses}", va="center")
     changes.set_yticks(range(len(labels)), labels)
     # 留出独立的图例空间，避免遮挡首行条形与净增数字。
@@ -273,7 +292,10 @@ def plot_paired_results(rows: list[tuple[int, str, Run, Run]], output_dir: Path)
     heatmap.invert_yaxis()
     for row_index, values in enumerate(deltas):
         for column, value in enumerate(values):
-            color = "white" if abs(value) >= 10 else INK
+            if abs(value) >= 10:
+                color = "white"
+            else:
+                color = INK
             heatmap.text(column + 0.5, row_index + 0.5, f"{value:+d}", color=color, ha="center", va="center")
     short_names = []
     for alphabet in alphabet_names:

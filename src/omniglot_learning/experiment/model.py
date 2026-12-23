@@ -153,6 +153,9 @@ class SpatialEncoder(nn.Module):
             support: [E, S, D] 支持图全局单位嵌入。
             query_local: [E, Q, P, D_local] 查询图局部单位描述子，可为 None。
             support_local: [E, S, P, D_local] 支持图局部单位描述子，可为 None。
+
+        Returns:
+            torch.Tensor: [E, Q, S] 融合相似度分数。
         """
         global_scores, local_scores = self.similarity_terms(query, support, query_local, support_local)
         if local_scores is None:
@@ -168,7 +171,15 @@ class SpatialEncoder(nn.Module):
         query_local: torch.Tensor | None,
         support_local: torch.Tensor | None,
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
-        """计算融合前的全局余弦与局部匹配，输出形状均为 [E, Q, S]。"""
+        """计算融合前的全局余弦与局部匹配，输出形状均为 [E, Q, S]。
+        Args:
+            query (torch.Tensor): [E, Q, D] 查询图全局单位嵌入。
+            support (torch.Tensor): [E, S, D] 支持图全局单位嵌入。
+            query_local (torch.Tensor | None): [E, Q, P, D_local] 查询图局部单位描述子。
+            support_local (torch.Tensor | None): [E, S, P, D_local] 支持图局部单位描述子。
+        Returns:
+            tuple[torch.Tensor, torch.Tensor | None]: 全局余弦分数和可选的局部匹配分数。
+        """
         support_transposed = support.transpose(-2, -1)
         global_scores = query @ support_transposed
         if query_local is None or support_local is None:

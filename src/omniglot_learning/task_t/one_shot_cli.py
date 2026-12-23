@@ -22,6 +22,9 @@ DEFAULT_CONFIG = Path("configs/task-t/one-shot_vit81_unshuffle_affine.toml")
 def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     """提供方式 1 的检查、训练、测试与制图命令。
 
+    Args:
+        prog (str | None): 命令行程序名。
+
     Returns:
         argparse.ArgumentParser: 接收 ViT 配置、可选训练方案和执行参数的解析器。
     """

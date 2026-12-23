@@ -24,7 +24,12 @@ def configure_style(font_path: Path | None = None) -> str:
 
     刻意指定字体的工作流需要报告真实字体是否存在。自定义字体路径可指向独立
     安装的 TTF，或保存同系列常规体与粗体的目录。
+    Args:
+        font_path (Path | None): 自定义字体文件或所在目录；省略时使用系统字体目录。
+    Returns:
+        str: Matplotlib 最终选中的字体文件路径。
     """
+
     local_fonts = Path("/System/Library/Fonts/Supplemental")
     if font_path is not None and not font_path.exists():
         raise ValueError(f"指定的字体路径不存在：{font_path}")

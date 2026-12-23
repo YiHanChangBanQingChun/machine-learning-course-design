@@ -5,18 +5,35 @@ import { imageUrl, number, percent } from './format.js'
 const props = defineProps({ result: { type: Object, required: true } })
 const selected = ref(props.result.prediction.index)
 const expanded = ref(false)
-const predictions = computed(() => expanded.value ? props.result.rankings : props.result.rankings.slice(0, 5))
+// 默认只显示前五个候选，展开后显示完整排名。
+const predictions = computed(() => {
+  if (expanded.value) {
+    return props.result.rankings
+  }
+  return props.result.rankings.slice(0, 5)
+})
 const focused = computed(() => props.result.supports[selected.value])
 const focusedRank = computed(() => props.result.rankings.find(row => row.index === selected.value))
-const score = value => props.result.scoreLabel === 'Softmax 概率' ? percent(value) : number(value)
+// 闭集展示 Softmax 概率，20-way 展示距离或相似度原始数值。
+const score = value => {
+  if (props.result.scoreLabel === 'Softmax 概率') {
+    return percent(value)
+  }
+  return number(value)
+}
 
 function strength(row) {
   const values = props.result.rankings.map(item => item.value)
   const low = Math.min(...values)
   const range = Math.max(...values) - low
-  if (!range) return 100
+  if (!range) {
+    return 100
+  }
   const position = (row.value - low) / range
-  return 10 + 90 * (props.result.lowerIsBetter ? 1 - position : position)
+  if (props.result.lowerIsBetter) {
+    return 10 + 90 * (1 - position)
+  }
+  return 10 + 90 * position
 }
 </script>
 

@@ -146,6 +146,12 @@ def inventory_row(run: Run) -> dict:
     if not protocol and "one_shot_accuracy" in metrics:
         protocol = "one-shot"
     validation_accuracy = metrics.get("validation_one_shot_accuracy", metrics.get("validation_accuracy"))
+    if times:
+        median_seconds = median(times)
+        total_seconds = sum(times)
+    else:
+        median_seconds = None
+        total_seconds = None
     result = {
         "archive": run.key,
         "task": task_name(run),
@@ -179,8 +185,8 @@ def inventory_row(run: Run) -> dict:
         "verification_accuracy": metrics.get("verification_accuracy"),
         "test_pair_contrastive_loss": metrics.get("test_pair_contrastive_loss"),
         "test_cross_entropy": metrics.get("cross_entropy"),
-        "median_epoch_seconds": median(times) if times else None,
-        "sum_epoch_seconds": sum(times) if times else None,
+        "median_epoch_seconds": median_seconds,
+        "sum_epoch_seconds": total_seconds,
         "decision_seconds": metrics.get("decision_seconds"),
         "predictions_available": (run.path / "predictions.json").is_file(),
     }

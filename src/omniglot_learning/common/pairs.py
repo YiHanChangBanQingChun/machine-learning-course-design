@@ -173,7 +173,12 @@ class PairDataset(Dataset):
         return pair_count
 
     def affine_seeds(self, index: int) -> tuple[int, int]:
-        """由有效图像对索引派生两张图各自的仿射种子，两张图独立采样。"""
+        """由有效图像对索引派生两张图各自的仿射种子，两张图独立采样。
+        Args:
+            index (int): 包含仿射副本在内的有效图像对索引。
+        Returns:
+            tuple[int, int]: 第一张图和第二张图各自的仿射种子。
+        """
         seed_1 = self.seed + index * 2
         seed_2 = seed_1 + 1
         return seed_1, seed_2

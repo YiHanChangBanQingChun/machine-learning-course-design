@@ -53,11 +53,17 @@ CHARTS = (
 
 
 def read_json(path: Path) -> dict:
-    """读取归档 JSON，可选指标不存在时返回空对象。"""
+    """读取归档 JSON，可选指标不存在时返回空对象。
+    Args:
+        path (Path): 归档中的 JSON 文件路径。
+    Returns:
+        dict: 解析后的字典；文件不存在时返回空字典。
+    """
     if not path.is_file():
         return {}
     with path.open(encoding="utf-8") as stream:
-        return json.load(stream)
+        data = json.load(stream)
+    return data
 
 
 @dataclass(frozen=True)
@@ -74,43 +80,70 @@ class Run:
 
     @property
     def image_size(self) -> int:
-        """读取原模型输入的边长。"""
+        """读取原模型输入的边长。
+        Returns:
+            int: 模型输入的图像边长。
+        """
         if self.task == "experiment":
-            return self.config.get("image_size", IMAGE_SIZE)
-        return ARCHITECTURE_IMAGE_SIZES.get(self.config["architecture"], 28)
+            image_size = self.config.get("image_size", IMAGE_SIZE)
+        else:
+            image_size = ARCHITECTURE_IMAGE_SIZES.get(self.config["architecture"], 28)
+        return image_size
 
     @property
     def distance(self) -> str:
-        """任务 2 使用该次运行在验证集上选出的最近邻距离。"""
+        """任务 2 使用该次运行在验证集上选出的最近邻距离。
+        Returns:
+            str: 最近邻距离名称，默认为欧氏距离。
+        """
         metric = self.metrics.get("distance_metric", self.validation.get("distance_metric"))
-        return metric or "euclidean"
+        distance = metric or "euclidean"
+        return distance
 
     def metadata(self) -> dict:
-        """导出浏览器所需的配置和成绩，去除机器上的绝对路径。"""
+        """导出浏览器所需的配置和成绩，去除机器上的绝对路径。
+        Returns:
+            dict: 归档摘要，供目录页和预测页展示。
+        """
         train = self.config.get("training", {})
-        epoch = self.metrics.get("best_epoch", self.validation.get("best_epoch", self.validation.get("epoch")))
-        return {
+        validation_epoch = self.validation.get("best_epoch", self.validation.get("epoch"))
+        epoch = self.metrics.get("best_epoch", validation_epoch)
+        accuracy = self.metrics.get("one_shot_accuracy", self.metrics.get("accuracy"))
+        affine_copies = train.get("affine_copies", self.config.get("affine", 0))
+        max_translation = self.config.get("augmentation", {}).get("max_translation_pixels")
+        if self.task == "experiment":
+            optimizer_name = "AdamW"
+        else:
+            optimizer_name = "SGD"
+        optimizer = self.config.get("optimizer", {}).get("name", optimizer_name)
+        metadata = {
             "id": self.identifier,
             "label": self.identifier,
             "task": self.task,
             "imageSize": self.image_size,
             "architecture": self.config.get("architecture", "SpatialEncoder"),
             "seed": self.config.get("seed"),
-            "accuracy": self.metrics.get("one_shot_accuracy", self.metrics.get("accuracy")),
+            "accuracy": accuracy,
             "epoch": epoch,
             "metric": self.distance,
             "margin": self.config.get("margin"),
             "sampling": train.get("sampling"),
             "crossDrawer": self.config.get("train_cross_drawer_negatives", False),
-            "affine": train.get("affine_copies", self.config.get("affine", 0)),
-            "translation": self.config.get("augmentation", {}).get("max_translation_pixels"),
-            "optimizer": self.config.get("optimizer", {}).get("name", "AdamW" if self.task == "experiment" else "SGD"),
+            "affine": affine_copies,
+            "translation": max_translation,
+            "optimizer": optimizer,
             "preferred": self.identifier == PREFERRED.get(self.task),
         }
+        return metadata
 
 
 def identify_task(config: dict) -> str | None:
-    """根据协议和训练配置识别任务，兼容历史及批量目录。"""
+    """根据协议和训练配置识别任务，兼容历史及批量目录。
+    Args:
+        config (dict): 归档中的训练与评估配置。
+    Returns:
+        str | None: 任务标识；无法识别时返回 None。
+    """
     if "classes" in config and "episode_batch" in config:
         return "experiment"
     architecture = config.get("architecture")
@@ -120,17 +153,30 @@ def identify_task(config: dict) -> str | None:
         return None
     protocol = config.get("protocol")
     if protocol in {"one-shot", "closed-set"}:
-        return "task4-one" if protocol == "one-shot" else "task4-closed"
+        if protocol == "one-shot":
+            task = "task4-one"
+        else:
+            task = "task4-closed"
+        return task
     training = config.get("training", {})
     if "train_triplets" in training:
         return "task3"
     if "train_pairs" in training:
-        return "task2" if "margin" in config else "task1"
+        if "margin" in config:
+            task = "task2"
+        else:
+            task = "task1"
+        return task
     return None
 
 
 def discover_runs(root: Path) -> dict[str, Run]:
-    """列出能使用已选权重演示的本地归档，无需启动任何训练。"""
+    """列出能使用已选权重演示的本地归档，无需启动任何训练。
+    Args:
+        root (Path): 归档根目录。
+    Returns:
+        dict[str, Run]: 以相对路径为键的可用运行记录。
+    """
     found = {}
     for file in sorted(root.rglob("config.json")):
         directory = file.parent
@@ -140,7 +186,11 @@ def discover_runs(root: Path) -> dict[str, Run]:
             task = identify_task(config)
             if task is None:
                 continue
-            checkpoint = directory / ("best.pt" if task == "experiment" else "checkpoint.pt")
+            if task == "experiment":
+                checkpoint_name = "best.pt"
+            else:
+                checkpoint_name = "checkpoint.pt"
+            checkpoint = directory / checkpoint_name
             if not checkpoint.is_file():
                 continue
             metrics = read_json(directory / "metrics.json")
@@ -155,7 +205,12 @@ def discover_runs(root: Path) -> dict[str, Run]:
 
 
 def analysis_data(report_dir: Path) -> dict:
-    """提供已发布的统计图、主结果和归档汇总。"""
+    """提供已发布的统计图、主结果和归档汇总。
+    Args:
+        report_dir (Path): 报告输出目录。
+    Returns:
+        dict: 摘要指标、运行清单与图件目录。
+    """
     summary = read_json(report_dir / "analysis_summary.json")
     rows = []
     inventory = report_dir / "run_inventory.csv"
@@ -165,5 +220,11 @@ def analysis_data(report_dir: Path) -> dict:
     charts = []
     for group, name, label in CHARTS:
         if (report_dir / f"{name}.png").is_file():
-            charts.append({"group": group, "id": name, "label": label})
-    return {"summary": summary, "inventory": rows, "charts": charts}
+            chart = {"group": group, "id": name, "label": label}
+            charts.append(chart)
+    data = {
+        "summary": summary,
+        "inventory": rows,
+        "charts": charts,
+    }
+    return data

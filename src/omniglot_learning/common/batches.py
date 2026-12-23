@@ -17,7 +17,12 @@ class BatchedImageGroups:
     def __init__(
         self, images: torch.Tensor, device: torch.device, *, affine_source_images: torch.Tensor | None = None,
     ) -> None:
-        """缓存模型输入图像。可提供同行索引的原图，用于先仿射再缩图。"""
+        """缓存模型输入图像。可提供同行索引的原图，用于先仿射再缩图。
+        Args:
+            images (torch.Tensor): 图像库张量，形状为 (N, C, H, W)。
+            device (torch.device): 批量读取和仿射变换使用的设备。
+            affine_source_images (torch.Tensor | None): 先仿射再缩图时使用的原分辨率图像库。
+        """
         self.device = device
         self.images = images.to(device)
         self.affine_source_images = None
@@ -60,7 +65,13 @@ class BatchedImageGroups:
     def batches(
         self, settings: BatchSettings, seed: int,
     ) -> Iterator[tuple[tuple[torch.Tensor, ...], torch.Tensor]]:
-        """按 DataLoader 的乱序顺序返回各图像分支和对应的基础记录索引。"""
+        """按 DataLoader 的乱序顺序返回各图像分支和对应的基础记录索引。
+        Args:
+            settings (BatchSettings): 批大小和 CPU 加载进程配置。
+            seed (int): 当前轮次的乱序种子。
+        Returns:
+            Iterator: 每个批次包含各分支图像张量及基础记录索引。
+        """
         loader = make_loader(range(self.count), settings, seed, shuffle=True)
         for batch_indices in loader:
             batch_indices = batch_indices.to(self.device)
@@ -90,7 +101,13 @@ class BatchedImageGroups:
             yield branches, base_indices
 
     def image_batches(self, settings: BatchSettings, seed: int) -> Iterator[tuple[torch.Tensor, ...]]:
-        """三元组的损失从分支关系确定，只返回图像，不附加类别标签。"""
+        """三元组的损失从分支关系确定，只返回图像，不附加类别标签。
+        Args:
+            settings (BatchSettings): 批大小和 CPU 加载进程配置。
+            seed (int): 当前轮次的乱序种子。
+        Returns:
+            Iterator: 每个批次按分支顺序排列的图像张量。
+        """
         for branches, _ in self.batches(settings, seed):
             yield branches
 
@@ -101,7 +118,12 @@ class BatchedTrainingPairs:
     def __init__(
         self, pairs: PairDataset, device: torch.device, *, affine_source_images: torch.Tensor | None = None,
     ) -> None:
-        """复用固定配对池、标签及其仿射种子，准备每轮都会使用的索引。"""
+        """复用固定配对池、标签及其仿射种子，准备每轮都会使用的索引。
+        Args:
+            pairs (PairDataset): 提供图像索引、同类标签和仿射种子的配对池。
+            device (torch.device): 批量读取和仿射变换使用的设备。
+            affine_source_images (torch.Tensor | None): 先仿射再缩图时使用的原分辨率图像库。
+        """
         image_groups = []
         for pair in pairs.pair_records:
             image_groups.append((pair.image_index_1, pair.image_index_2))
@@ -124,7 +146,13 @@ class BatchedTrainingPairs:
         self.labels = pairs.labels[:len(image_groups)].to(self.groups.device)
 
     def batches(self, settings: BatchSettings, seed: int) -> Iterator[tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
-        """按给定轮次种子返回第一分支、第二分支和同类标签。"""
+        """按给定轮次种子返回第一分支、第二分支和同类标签。
+        Args:
+            settings (BatchSettings): 批大小和 CPU 加载进程配置。
+            seed (int): 当前轮次的乱序种子。
+        Returns:
+            Iterator: 每个批次的两条图像分支及同类标签张量。
+        """
         for branches, base_indices in self.groups.batches(settings, seed):
             x_1, x_2 = branches
             labels = self.labels[base_indices]

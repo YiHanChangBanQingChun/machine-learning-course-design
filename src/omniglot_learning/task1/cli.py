@@ -29,6 +29,9 @@ PROFILE_CONFIGS = {
 def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     """定义实验模式、运行目录及各阶段的终端参数。
 
+    Args:
+        prog (str | None): 命令行程序名。
+
     Returns:
         argparse.ArgumentParser: 包含数据核查、训练、评估、预测和制图子命令的解析器。
     """

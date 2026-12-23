@@ -27,6 +27,9 @@ PROFILE_CONFIGS = {
 def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     """定义任务 2 的运行配置和核查、训练、评估及制图命令。
 
+    Args:
+        prog (str | None): 命令行程序名。
+
     Returns:
         argparse.ArgumentParser: 可解析任务 2 配置、运行目录及阶段命令的解析器。
     """
